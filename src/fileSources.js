@@ -5,14 +5,18 @@
 
 const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"];
 const STORES = ["handles", "sources", "zip"];
+// stores of the paytable constructor, which moved to its own project
+const OLD_STORES = ["images", "folders"];
 const sources = new WeakMap();
 let database = null;
 
 const openDatabase = () => {
 	database ||= new Promise((resolve, reject) => {
-		const request = indexedDB.open("pixi-spine-viewer", 2);
+		const request = indexedDB.open("pixi-spine-viewer", 5);
 		request.onupgradeneeded = () => {
-			for (const store of STORES) if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store);
+			const db = request.result;
+			for (const store of STORES) if (!db.objectStoreNames.contains(store)) db.createObjectStore(store);
+			for (const store of OLD_STORES) if (db.objectStoreNames.contains(store)) db.deleteObjectStore(store);
 		};
 		request.onsuccess = () => resolve(request.result);
 		request.onerror = () => reject(request.error);
