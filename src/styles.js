@@ -592,14 +592,12 @@ export const getStyles = (theme, uiScale = 1) => {
 		}),
 		phoneBezel: {
 			position: "absolute",
-			backgroundColor: "#0d0d0d",
+			backgroundColor: "#000000",
 			boxShadow: "0 0 0 2px #3a3a3a, 0 8px 30px rgba(0,0,0,0.45)",
 			zIndex: 0
 		},
-		phoneIsland: {
+		phoneBars: {
 			position: "absolute",
-			backgroundColor: "#000000",
-			borderRadius: "999px",
 			zIndex: 2,
 			pointerEvents: "none"
 		},
@@ -623,7 +621,13 @@ export const getStyles = (theme, uiScale = 1) => {
 			cursor: "pointer"
 		},
 		zoomValue: {
-			width: `${scaleFactor * 44}px`,
+			width: `${scaleFactor * 60}px`,
+			boxSizing: "border-box",
+			border: `1px solid ${currentTheme.inputBorder}`,
+			borderRadius: `${scaleFactor * 3}px`,
+			backgroundColor: currentTheme.inputBg,
+			color: currentTheme.sidebarText,
+			fontSize: `${scaleFactor * 12}px`,
 			textAlign: "right",
 			fontFamily: "monospace"
 		},

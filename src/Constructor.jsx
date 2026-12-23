@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Application, BitmapFont, BitmapText, Color, Container, Graphics, Matrix, Point, Sprite, Text, Texture, filters } from "pixi.js";
+import { Application, BitmapFont, BitmapText, Color, Container, Graphics, Matrix, Point, RenderTexture, Sprite, Text, Texture, filters } from "pixi.js";
 import { Emitter, upgradeConfig } from "@pixi/particle-emitter";
 import { createSkeletonData, createSpine, readSpineFiles } from "./spine";
 import { Field, JsonBox, NumberInput } from "./fields";
@@ -13,6 +13,7 @@ import BitmapFontEditor from "./BitmapFontEditor";
 import { textFontsReady } from "./fonts";
 import { createBitmapCountup, easeCountup, formatBitmapValue, toNumberText } from "./countup";
 import { getElementConfig } from "./gameConfig";
+import { getPhoneFrame, getWheelChange } from "./view";
 
 const TYPE_LABELS = { static: "Image", spine: "Spine", bitmap: "Bitmap", text: "Text", emitter: "Emitter", fader: "Fader", mask: "Mask" };
 // screen pixels around a mask point or edge middle that grab it
@@ -22,41 +23,14 @@ const DEFAULT_PARTICLE = "particle";
 const PRESET_EMITTER_Y = 500;
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 10;
+// the slider covers 25-400% with 100% in the middle, so a small move is a small change; the wheel and the number go further
+const SLIDER_RANGE = Math.log2(4);
 const UI_KEY = "pixi-spine-viewer.constructor-ui";
 
-// iPhone 16 Pro screen in points: 402 x 874, corners about 55 pt, Dynamic Island 126 x 37 pt, 11 pt from the edge
-const IPHONE = { width: 402, height: 874, radius: 55, islandWidth: 126, islandHeight: 37, islandOffset: 11 };
 // design sizes of base-slot games (4 Clovers Express resizer config); on a phone the stage fits them like the game does
 const DESIGN_SIZES = { landscape: { x: 1920, y: 1080 }, portrait: { x: 1080, y: 1820 } };
 const PHONE_MARGIN = 48;
 const PHONE_BEZEL = 10;
-
-// the phone screen fitted into the scene area, in pixels; the margin keeps room for the scene buttons
-const getPhoneFrame = (viewport, area, margin) => {
-	const portrait = viewport === "portrait";
-	const screenWidth = portrait ? IPHONE.width : IPHONE.height;
-	const screenHeight = portrait ? IPHONE.height : IPHONE.width;
-	const k = Math.max(0.05, Math.min((area.width - margin * 2) / screenWidth, (area.height - margin * 2) / screenHeight));
-	const width = screenWidth * k;
-	const height = screenHeight * k;
-	const left = (area.width - width) / 2;
-	const top = (area.height - height) / 2;
-	const islandLong = IPHONE.islandWidth * k;
-	const islandShort = IPHONE.islandHeight * k;
-	const islandOffset = IPHONE.islandOffset * k;
-	return {
-		screenWidth,
-		screenHeight,
-		left,
-		top,
-		width,
-		height,
-		radius: IPHONE.radius * k,
-		island: portrait
-			? { left: left + (width - islandLong) / 2, top: top + islandOffset, width: islandLong, height: islandShort }
-			: { left: left + islandOffset, top: top + (height - islandLong) / 2, width: islandShort, height: islandLong }
-	};
-};
 
 const ICON_SHAPES = {
 	desktop: <><rect x="3" y="4" width="18" height="12" rx="1.5" /><path d="M9 20h6M12 16v4" /></>,
@@ -71,6 +45,33 @@ const Icon = ({ name }) => (
 		{ICON_SHAPES[name]}
 	</svg>
 );
+
+const TOOLBAR_ICONS = ["M5 -9l-9 9 9 9", "M-5 -9l9 9 -9 9", "M0 5v-15M-5 -6l5 -5 5 5M-5 -1h-3v12h16v-12h-3", "M0 -7c-3 -2 -7 -2 -10 -1v15c3 -1 7 -1 10 1c3 -2 7 -2 10 -1v-15c-3 -1 -7 -1 -10 1v15", "M-9 -4h13v13h-13zM-4 -4v-5h13v13h-5"];
+
+// what iOS and Safari draw around the game's page, in phone points; in landscape the home line lies on the page, as on the phone
+const PhoneBars = ({ phone, style }) => {
+	const { screenWidth: width, screenHeight: height, pageBottom } = phone;
+	const portrait = width < height;
+	const barTop = height - pageBottom;
+	return (
+		<svg viewBox={`0 0 ${width} ${height}`} style={{ ...style, left: phone.left, top: phone.top, width: phone.width, height: phone.height }} aria-hidden="true">
+			<rect {...(portrait ? { x: width / 2 - 63, y: 11, width: 126, height: 37 } : { x: 11, y: height / 2 - 63, width: 37, height: 126 })} rx="18.5" fill="#000000" stroke="#2a2a2a" />
+			{portrait && (
+				<>
+					<text x="69" y="36" textAnchor="middle" fontSize="17" fontWeight="600" fill="#ffffff">9:41</text>
+					<rect x="320" y="24" width="25" height="13" rx="4" fill="none" stroke="#8a8a8a" />
+					<rect x="322" y="26" width="21" height="9" rx="2.5" fill="#ffffff" />
+					<rect x="16" y={barTop + 8} width={width - 32} height="42" rx="12" fill="#2c2c2e" />
+					<text x={width / 2} y={barTop + 35} textAnchor="middle" fontSize="16" fill="#ffffff">Safari</text>
+					{TOOLBAR_ICONS.map((path, i) => (
+						<path key={path} d={path} transform={`translate(${36 + (i * (width - 72)) / 4} ${barTop + 76})`} fill="none" stroke="#0a84ff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+					))}
+				</>
+			)}
+			<rect x={width / 2 - 70} y={height - 13} width="140" height="5" rx="2.5" fill="#ffffff" />
+		</svg>
+	);
+};
 
 const VIEWPORTS = [["desktop", "Desktop"], ["landscape", "iPhone 16 Pro landscape"], ["portrait", "iPhone 16 Pro portrait"]];
 
@@ -166,6 +167,25 @@ const createFaderCurtain = () => {
 	curtain.tint = 0x000000;
 	container.addChild(curtain);
 	return container;
+};
+
+// stretches a scene fader over an area given in the space of "from" (the screen when there is none)
+const placeCurtain = (obj, area, from) => {
+	const topLeft = obj.toLocal(new Point(area.left, area.top), from);
+	const bottomRight = obj.toLocal(new Point(area.right, area.bottom), from);
+	obj.children[0].position.copyFrom(topLeft);
+	obj.children[0].width = bottomRight.x - topLeft.x;
+	obj.children[0].height = bottomRight.y - topLeft.y;
+};
+
+// the size of an object in its own space, without the given objects; the start is not rounded, or an odd-sized image would blur by half a pixel
+const getPictureArea = (target, skipped) => {
+	for (const obj of skipped) obj.renderable = false;
+	const area = target.getLocalBounds().clone();
+	for (const obj of skipped) obj.renderable = true;
+	area.width = Math.ceil(area.width - 0.001);
+	area.height = Math.ceil(area.height - 0.001);
+	return area;
 };
 
 // gsap's default ease, which the game's fader tween uses
@@ -264,7 +284,7 @@ export default function Constructor({ styles, active }) {
 
 	const placeRoot = () => {
 		const app = appRef.current;
-		// on a phone the stage fits the game's design size, like the game's resizer; the zoom works on top of that
+		// on a phone the stage fits the page like in the game's resizer; the zoom works on top of that
 		const design = DESIGN_SIZES[viewportRef.current];
 		const fit = design ? Math.min(app.screen.width / design.x, app.screen.height / design.y) : 1;
 		rootRef.current.position.set(app.screen.width / 2 + panRef.current.x, app.screen.height / 2 + panRef.current.y);
@@ -355,13 +375,7 @@ export default function Constructor({ styles, active }) {
 			}
 			// a scene fader covers the visible canvas at any zoom and pan
 			for (const el of elementsRef.current) {
-				if (el.type !== "fader" || el.target) continue;
-				const obj = objectsRef.current[el.id];
-				const topLeft = obj.toLocal(new Point(0, 0));
-				const bottomRight = obj.toLocal(new Point(app.screen.width, app.screen.height));
-				obj.children[0].position.copyFrom(topLeft);
-				obj.children[0].width = bottomRight.x - topLeft.x;
-				obj.children[0].height = bottomRight.y - topLeft.y;
+				if (el.type === "fader" && !el.target) placeCurtain(objectsRef.current[el.id], app.screen);
 			}
 			// bitmap increments show in-between values; the element keeps the final text
 			for (const [id, run] of Object.entries(incrementsRef.current)) {
@@ -581,8 +595,11 @@ export default function Constructor({ styles, active }) {
 		for (const entry of objectsRef.current[id].state.tracks) if (entry) entry.trackTime = 0;
 	};
 
-	const setZoomValue = (value) => {
+	// the point x, y (from the middle of the view) stays in its place on screen
+	const setZoomValue = (value, x = 0, y = 0) => {
 		const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+		const change = next / zoomRef.current;
+		panRef.current = { x: x - (x - panRef.current.x) * change, y: y - (y - panRef.current.y) * change };
 		zoomRef.current = next;
 		setZoom(next);
 		placeRoot();
@@ -660,7 +677,8 @@ export default function Constructor({ styles, active }) {
 		};
 		const onWheel = (e) => {
 			e.preventDefault();
-			setZoomValue(zoomRef.current * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+			const rect = view.getBoundingClientRect();
+			setZoomValue(zoomRef.current * getWheelChange(e), e.clientX - rect.left - rect.width / 2, e.clientY - rect.top - rect.height / 2);
 		};
 		// a double click on a point of the selected mask deletes it; a polygon keeps at least 3 points
 		const onDoubleClick = (e) => {
@@ -1324,6 +1342,48 @@ export default function Constructor({ styles, active }) {
 		}
 	};
 
+	// a PNG on a transparent background where one pixel is one asset pixel, at any zoom:
+	// one element without its own scale and rotation, or the scene cut to the size of its assets
+	const savePicture = async (el) => {
+		const { renderer } = appRef.current;
+		const target = el ? objectsRef.current[el.id] : rootRef.current;
+		const getObjects = (check) => elementsRef.current.filter(check).map((item) => objectsRef.current[item.id]);
+		const curtains = getObjects((item) => item.type === "fader" && !item.target);
+		// the masks stay in the scene, out of place for an element drawn alone
+		const masked = el ? getObjects((item) => item.id === el.id || isInSpine(item, el.id)) : [];
+		const handles = Object.values(emitterPartsRef.current).map(({ handle }) => handle);
+		try {
+			let canvas;
+			for (const obj of masked) obj.mask = null;
+			for (const handle of handles) handle.renderable = false;
+			try {
+				// particles fly far away, so they set the size only when there is nothing else
+				let area = getPictureArea(target, el ? [] : [...curtains, ...getObjects((item) => item.type === "emitter")]);
+				if (!area.width || !area.height) area = getPictureArea(target, curtains);
+				if (!area.width || !area.height) throw new Error("nothing is visible");
+				const maxSize = renderer.gl.getParameter(renderer.gl.MAX_TEXTURE_SIZE);
+				if (Math.max(area.width, area.height) > maxSize) throw new Error(`${area.width} × ${area.height} px is too big, this browser draws up to ${maxSize} px`);
+				for (const curtain of curtains) placeCurtain(curtain, area, rootRef.current);
+				target.position.set(-area.x, -area.y);
+				target.scale.set(1);
+				target.angle = 0;
+				const texture = RenderTexture.create({ width: area.width, height: area.height, resolution: 1 });
+				renderer.render(target, { renderTexture: texture });
+				canvas = renderer.extract.canvas(texture);
+				texture.destroy(true);
+			} finally {
+				for (const handle of handles) handle.renderable = true;
+				if (el) syncObject(el, el);
+				else placeRoot();
+				for (const item of elementsRef.current) if (item.type === "mask") applyMask(item);
+			}
+			downloadFile(`${el ? el.name : "scene"}.png`, await new Promise((resolve) => canvas.toBlob(resolve, "image/png")));
+			setErrorMsg("");
+		} catch (err) {
+			setErrorMsg("Screenshot error: " + err.message);
+		}
+	};
+
 	const importScene = async (files) => {
 		const zipFile = files.find((file) => file.name.toLowerCase().endsWith(".zip"));
 		if (!zipFile) {
@@ -1691,6 +1751,9 @@ export default function Constructor({ styles, active }) {
 						<button style={styles.queueClearButton} onClick={() => pickFiles("image/*", (files) => setElementImage(el.id, files))}>Replace image…</button>
 					</>
 				)}
+				{el.type !== "fader" && el.type !== "mask" && (
+					<button style={{ ...styles.queueClearButton, margin: "4px 0" }} disabled={!el.visible} onClick={() => savePicture(el)} title="PNG of this element alone in its own size: no scale, no rotation, transparent background">Screenshot .png</button>
+				)}
 				{renderSlotPicker(el)}
 				{el.type === "spine" && (
 					<>
@@ -1883,17 +1946,17 @@ export default function Constructor({ styles, active }) {
 									borderRadius: phone.radius + PHONE_BEZEL
 								}}
 							/>
-							<div style={{ ...styles.phoneIsland, ...phone.island }} />
+							<PhoneBars phone={phone} style={styles.phoneBars} />
 							{/* above the phone: below it the zoom controls would cover it */}
 							<div style={{ ...styles.phoneCaption, top: phone.top - PHONE_BEZEL - 22 * styles.uiScale }}>
-								iPhone 16 Pro · {phone.screenWidth} × {phone.screenHeight} pt · game design {DESIGN_SIZES[ui.viewport].x} × {DESIGN_SIZES[ui.viewport].y}
+								iPhone 16 Pro · page in Safari {phone.pageWidth} × {phone.pageHeight} pt · game design {DESIGN_SIZES[ui.viewport].x} × {DESIGN_SIZES[ui.viewport].y}
 							</div>
 						</>
 					)}
 					<div
 						ref={pixiContainerRef}
 						style={phone
-							? { position: "absolute", left: phone.left, top: phone.top, width: phone.width, height: phone.height, borderRadius: phone.radius, overflow: "hidden", zIndex: 1 }
+							? { position: "absolute", ...phone.page, overflow: "hidden", zIndex: 1 }
 							: styles.pixiContainer}
 					/>
 					<div style={{ ...styles.sceneBar, left: 8 }}>
@@ -1917,11 +1980,11 @@ export default function Constructor({ styles, active }) {
 					<div style={styles.canvasControls}>
 						<label style={styles.bonesCheckboxLabel}>
 							Zoom
-							{/* log scale: every step multiplies the zoom by the same amount, so 25-200% is not squeezed at one end */}
+							{/* log scale: every step multiplies the zoom by the same amount, so 25-100% is not squeezed at one end */}
 							<input
 								type="range"
-								min={Math.log2(MIN_ZOOM)}
-								max={Math.log2(MAX_ZOOM)}
+								min={-SLIDER_RANGE}
+								max={SLIDER_RANGE}
 								step="any"
 								value={Math.log2(zoom)}
 								// near the middle it sticks to exactly 100%, so the pixel-exact view is easy to hit
@@ -1929,9 +1992,12 @@ export default function Constructor({ styles, active }) {
 								style={styles.zoomSlider}
 								aria-label="Scene zoom"
 							/>
-							<span style={styles.zoomValue}>{Math.round(zoom * 100)}%</span>
+							{/* a value below the minimum is only the start of a longer number */}
+							<NumberInput value={Math.round(zoom * 100)} step={5} min={MIN_ZOOM * 100} label="Scene zoom, %" style={styles.zoomValue} onChange={(value) => value >= MIN_ZOOM * 100 && setZoomValue(value / 100)} />
+							%
 						</label>
 						<button style={styles.openFileButton} onClick={resetView}>Reset view</button>
+						<button style={styles.openFileButton} onClick={() => savePicture()} title="PNG of the whole scene in the size of its assets: 1 scene unit is 1 pixel at any zoom, transparent background">Screenshot .png</button>
 					</div>
 				</div>
 			</div>

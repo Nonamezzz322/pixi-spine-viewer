@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 
 // keeps the typed text, so "-" or "0." can be typed before the value is a number
-export function NumberInput({ value, onChange, step = 1, style }) {
+export function NumberInput({ value, onChange, step = 1, min, style, label }) {
 	const [text, setText] = useState(String(value));
 	useEffect(() => {
 		if (parseFloat(text) !== value) setText(String(Math.round(value * 1000) / 1000));
@@ -10,8 +10,10 @@ export function NumberInput({ value, onChange, step = 1, style }) {
 		<input
 			type="number"
 			step={step}
+			min={min}
 			value={text}
 			style={style}
+			aria-label={label}
 			onChange={(e) => {
 				setText(e.target.value);
 				const v = parseFloat(e.target.value);
