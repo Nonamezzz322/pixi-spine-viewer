@@ -16,9 +16,11 @@ const createRandom = (seed) => () => {
 // After a change in the config a new one is played up to the same moment, so the particles on the screen
 // change in their places instead of starting over.
 export class PreviewEmitter extends Emitter {
-	constructor(parent, config, time = 0, seed = 0) {
+	// getPlace gives the place of a moving emitter at a moment
+	constructor(parent, config, time = 0, seed = 0, getPlace = null) {
 		super(parent, config);
 		this.seed = seed;
+		this.getPlace = getPlace;
 		// particles born earlier are already gone
 		this.time = Math.max(0, time - Math.max(this.minLifetime, this.maxLifetime));
 		const oldWaves = Math.ceil(this.time / this.frequency - 1e-6);
@@ -41,6 +43,10 @@ export class PreviewEmitter extends Emitter {
 
 	update(delta) {
 		this.time += delta;
+		if (this.getPlace) {
+			const { x, y } = this.getPlace(this.time);
+			this.updateOwnerPos(x, y);
+		}
 		// the library has no setting for its random numbers
 		const { random } = Math;
 		Math.random = () => this.random();

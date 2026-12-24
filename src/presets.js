@@ -1,5 +1,6 @@
 import { Assets } from "pixi.js";
 import { upgradeConfig } from "@pixi/particle-emitter";
+import { COIN_FRAMES } from "./particlePresets";
 
 // coin rain presets of base-slot (packages/base-slot/src/features/coin-emitter), landscape values
 const BASE_COIN_CONFIG = {
@@ -26,9 +27,6 @@ export const EMITTER_PRESETS = [
 	{ name: "Coins high", config: { ...BASE_COIN_CONFIG, acceleration: { x: 0, y: 4050 }, frequency: 0.026 } },
 	{ name: "Coins highest", config: { ...BASE_COIN_CONFIG, acceleration: { x: 0, y: 3800 }, frequency: 0.0024 } }
 ];
-
-// the game takes frames coin_0000 … coin_0029 of the coin sheet, one random frame per particle
-export const COIN_FRAMES = Array.from({ length: 30 }, (_, i) => `coin_${String(i).padStart(4, "0")}`);
 
 let coinSheet = null;
 

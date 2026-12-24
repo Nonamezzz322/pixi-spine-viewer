@@ -4,7 +4,8 @@ import { upgradeConfig } from "@pixi/particle-emitter";
 import { Container } from "@pixi/display";
 import { Texture } from "@pixi/core";
 import { PreviewEmitter } from "./PreviewEmitter.js";
-import { PARTICLE_PRESETS } from "./particlePresets.js";
+import { getMotionPlace } from "./motion.js";
+import { PRESET_GROUPS } from "./particlePresets.js";
 import { getEmitterConfig } from "./gameConfig.js";
 import {
 	addTextures, createEmitterConfig, createList, findBehavior, fixLists, getDirection, getEmissionProblem, getEmitMode, getHandles, getListValue, getRate, getShape, getShapeData,
@@ -18,13 +19,47 @@ const sortBehaviors = (config) => ({ ...config, behaviors: config.behaviors.toSo
 const play = (config, time, seed = 1) => new PreviewEmitter(new Container(), setConfigTextures(config, () => Texture.EMPTY), time, seed);
 const getParticles = (emitter) => emitter._parent.children.map(({ x, y, alpha, scale }) => [x, y, alpha, scale.x].map((value) => Math.round(value * 100) / 100));
 
+const PRESETS = PRESET_GROUPS.flatMap((group) => group.presets);
+
 test("every preset survives the way to the games' format and back", () => {
-	for (const { name, images, config } of PARTICLE_PRESETS) {
+	for (const { name, images, config } of PRESETS) {
 		const start = toConfig(config, images);
 		const { game, art, lost } = toGameConfig(start);
 		assert.deepEqual(lost, [], name);
 		assert.deepEqual(clean(sortBehaviors(toConfig(game, art))), clean(sortBehaviors(start)), name);
 	}
+});
+
+test("every preset has its own name, gives particles and fits into its limit", () => {
+	assert.equal(new Set(PRESETS.map(({ name }) => name)).size, PRESETS.length);
+	for (const { name, images, config } of PRESETS) {
+		const start = toConfig(config, images);
+		assert.equal(getEmissionProblem(start), "", name);
+		assert.ok(play(start, start.lifetime.min * 0.8).particleCount > 0, name);
+	}
+});
+
+test("a moving emitter leaves its particles on the way, also when it is played again", () => {
+	const way = { type: "circle", size: 200, time: 2 };
+	const config = createEmitterConfig();
+	setMove(config, "none");
+	const playMoving = (time) => new PreviewEmitter(new Container(), setConfigTextures(config, () => Texture.EMPTY), time, 1, (moment) => getMotionPlace(way, moment));
+	const playing = playMoving(0);
+	for (let i = 0; i < 330; i++) playing.update(1 / 60);
+	const [a, b] = [playing, playMoving(playing.time)].map((emitter) => getParticles(emitter).sort((p, q) => p[2] - q[2]));
+	assert.equal(a.length, b.length);
+	assert.ok(new Set(a.map(([x]) => Math.round(x))).size > 20, "the particles are not in one place");
+	a.forEach(([x, y], i) => {
+		assert.ok(Math.abs(Math.hypot(x, y) - 100) < 1, "every particle is on the circle");
+		assert.ok(Math.hypot(x - b[i][0], y - b[i][1]) < 1, "the trail is the same");
+	});
+});
+
+test("the mouse way goes through the places where the mouse was", () => {
+	const points = [{ time: 1, x: 0, y: 0 }, { time: 2, x: 100, y: 50 }];
+	const at = (time) => getMotionPlace({ type: "mouse" }, time, points);
+	assert.deepEqual([at(0), at(1.5), at(9)], [{ x: 0, y: 0 }, { x: 50, y: 25 }, { x: 100, y: 50 }]);
+	assert.deepEqual(getMotionPlace({ type: "mouse" }, 1, []), { x: 0, y: 0 });
 });
 
 test("what the form can set survives the way to the games' format and back", () => {

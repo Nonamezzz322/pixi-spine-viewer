@@ -3,7 +3,8 @@ import CurveEditor from "./CurveEditor";
 import { Field, JsonBox, NumberField } from "./fields";
 import { getEmitterConfig } from "./gameConfig";
 import { BUILT_IN_IMAGES, TextureImage } from "./particleImages";
-import { COIN_FRAMES, loadCoinFrames } from "./presets";
+import { COIN_FRAMES, CONFETTI_IMAGES } from "./particlePresets";
+import { loadCoinFrames } from "./presets";
 import {
 	DEFAULT_PARTICLE, findBehavior, fixLists, getDirection, getEmissionProblem, getEmitMode, getFixedValue, getMove, getRate, getShape, getShapeData, getTextureNames, getTextureUse, getTurn,
 	parseConfig, removeBehaviors, setCurveUse, setDirection, setEmitMode, setFixedValue, setMove, setRate, setRectSize, setShape, setTextures, setTurn, toColor
@@ -90,11 +91,12 @@ export default function EmitterPanel({ name, config, styles, onChange, onPickIma
 				: <div style={styles.fieldRow}>Several animations or repeated frames: edit them in JSON</div>}
 			<div style={{ display: "flex", gap: "4px", flexWrap: "wrap", alignItems: "center", marginBottom: "6px" }}>
 				<button style={styles.queueClearButton} onClick={onPickImages} title="Own images; the first ones replace the built-in image">Add images…</button>
-				{BUILT_IN_IMAGES.map((item) => (
+				{BUILT_IN_IMAGES.filter((item) => !CONFETTI_IMAGES.includes(item)).map((item) => (
 					<button key={item} style={styles.imageButton} onClick={() => edit((c) => setTextures(c, [item], "random"))} title={`Built-in image: ${item}`} aria-label={`Built-in image: ${item}`}>
-						<TextureImage texture={getTexture(item)} style={{ width: "16px", height: "16px" }} />
+						<TextureImage texture={getTexture(item)} style={{ width: "16px", height: "16px", objectFit: "contain" }} />
 					</button>
 				))}
+				<button style={styles.queueClearButton} onClick={() => edit((c) => setTextures(c, CONFETTI_IMAGES, "random"))} title="Pieces of paper in five colors">Confetti</button>
 				<button style={styles.queueClearButton} onClick={useCoins} title="The coin frames of base-slot">Coins</button>
 			</div>
 			{names?.length > 1 && select("Use them as", use, { random: "Random image per particle", animation: "Animation frames", order: "One after another" }, (c, value) => setTextures(c, names, value))}

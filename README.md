@@ -35,8 +35,9 @@ Pixi Spine Viewer Tool is a web application for previewing and interacting with 
 **Particle Editor** makes effects for `@pixi/particle-emitter` 5:
 
 - An effect is a list of emitters drawn together: add, copy, hide, reorder and delete them.
-- Start from a preset (fire, smoke, fountain, snow, magic stars, sparks, explosion, star burst, the coin rains of base-slot). A preset changes the selected emitter and keeps its own images, so one image can be tried with every effect.
+- Start from one of 35 presets: fire and smoke, magic and light, wins (sparks, explosion, firework, confetti), coins, trails, nature (snow, rain, petals, bubbles) and the coin rains of base-slot. The images they use (glow, circle, star, streak, ring, bubble, petal, heart, confetti) are built in. A preset changes the selected emitter and keeps its own images, so one image can be tried with every effect.
 - Every change is seen at once on the particles that are already flying, also on pause: the emitter is played again up to the same moment with the same random numbers. An effect with an end repeats itself.
+- "Motion" moves the whole effect in a circle, there and back, in a figure 8 or after the mouse, to show the trail it leaves; the trail presets turn it on. It is only a preview. A game gets the same trail when it calls `emitter.updateOwnerPos(x, y)` on every frame: if it moves the container instead, the particles move with it and there is no trail.
 - On the canvas drag the emitter, its direction (big orange point), its spread (small orange point) and the size of the start area (blue point). The wheel zooms to the cursor, dragging empty space pans, "Game screen" shows the 1920 × 1080 frame.
 - Size, alpha, color and speed over life are curves: click to add a point, drag it, double-click or press Delete to remove it; the arrow keys move a focused point.
 - Drag the name of any number left or right to change it (Shift: 10 times faster).
