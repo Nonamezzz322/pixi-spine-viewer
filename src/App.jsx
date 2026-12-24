@@ -49,6 +49,7 @@ function App() {
 	});
 	const [tab, setTab] = useState("viewer");
 	const sceneActionsRef = useRef({});
+	const particleActionsRef = useRef({});
 	const [debugMode, setDebugMode] = useState(false);
 	const [animationQueue, setAnimationQueue] = useState([]);
 	const [queueLoop, setQueueLoop] = useState(false);
@@ -1544,10 +1545,11 @@ function App() {
 					</div>
 				</div>
 			</div>
-			<Constructor styles={styles} active={tab === "constructor"} actionsRef={sceneActionsRef} />
+			<Constructor styles={styles} active={tab === "constructor"} actionsRef={sceneActionsRef} onAddAllParticles={() => particleActionsRef.current.addAllToScene()} />
 			<ParticleEditor
 				styles={styles}
 				active={tab === "particles"}
+				actionsRef={particleActionsRef}
 				onAddToScene={(emitters, images) => {
 					sceneActionsRef.current.addParticles(emitters, images);
 					setTab("constructor");

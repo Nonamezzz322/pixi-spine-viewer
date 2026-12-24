@@ -136,7 +136,7 @@ const fitBitmap = (obj, el, scale) => {
 	obj.scale.set(scale * fitScale);
 };
 
-export default function Constructor({ styles, active, actionsRef }) {
+export default function Constructor({ styles, active, actionsRef, onAddAllParticles }) {
 	const [elements, setElements] = useState([]);
 	const [selectedId, setSelectedId] = useState(null);
 	const [bitmapFonts, setBitmapFonts] = useState({});
@@ -1007,12 +1007,13 @@ export default function Constructor({ styles, active, actionsRef }) {
 
 	// emitters from the particle editor with their own images by name
 	const addParticles = (emitters, images) => {
+		setErrorMsg(emitters.length === 0 ? "The Particle Editor has no emitters" : "");
 		for (const [name, file] of images) {
 			assetsRef.current.set(file.name, file);
 			registerParticleTexture(name, file);
 			particleFilesRef.current[name] = file.name;
 		}
-		for (const { name, config } of emitters) addEmitter(structuredClone(config), { name });
+		for (const { name, visible, config } of emitters) addEmitter(structuredClone(config), { name, visible });
 		saveSceneFiles([...images.values()]).catch((err) => setErrorMsg("The images are not kept for a reload: " + err.message));
 	};
 	actionsRef.current = { addParticles };
@@ -1682,6 +1683,7 @@ export default function Constructor({ styles, active, actionsRef }) {
 						<button style={styles.addButton} onClick={() => addEmitter()}>Emitter</button>
 						<button style={styles.addButton} onClick={() => addFader()} title="A black curtain that fades in and out, like the game's fader">Fader</button>
 						<button style={styles.addButton} onClick={() => addMask()} title="A polygon that clips the elements you choose">Mask</button>
+						<button style={{ ...styles.addButton, gridColumn: "1 / -1" }} onClick={onAddAllParticles} title="Adds every emitter of the Particle Editor tab with its images; the hidden ones come hidden">All from Particle Editor</button>
 					</div>
 					<h3 style={styles.sectionHeader}>Emitter presets</h3>
 					<div style={styles.addButtons}>

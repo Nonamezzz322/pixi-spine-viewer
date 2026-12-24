@@ -40,7 +40,7 @@ const getBaseName = (path) => path.split("/").pop().replace(/\.[^.]+$/, "");
 const getSeed = () => Math.floor(Math.random() * 2 ** 31);
 const usesCoins = (config) => (getTextureNames(config) || []).some((name) => COIN_FRAMES.includes(name));
 
-export default function ParticleEditor({ styles, active, onAddToScene }) {
+export default function ParticleEditor({ styles, active, actionsRef, onAddToScene }) {
 	// emitters: [{ id, name, visible, config }], the last one is drawn on top; motion moves them all to show their trail
 	const [project, setProject] = useState({ emitters: [], selectedId: null, motion: DEFAULT_MOTION });
 	const [background, setBackground] = useState("#222222");
@@ -275,6 +275,9 @@ export default function ParticleEditor({ styles, active, onAddToScene }) {
 
 	// own images of the project by name
 	const getUsedImages = () => new Map(getUsedNames().filter((name) => imagesRef.current.has(name)).map((name) => [name, imagesRef.current.get(name).file]));
+
+	const addAllToScene = () => onAddToScene(projectRef.current.emitters, getUsedImages());
+	actionsRef.current = { addAllToScene };
 
 	const openZip = async (zipFile, isNewStep) => {
 		const { scene, files } = await readSceneZip(zipFile);
@@ -646,7 +649,7 @@ export default function ParticleEditor({ styles, active, onAddToScene }) {
 				<h3 style={styles.sectionHeader}>Effect</h3>
 				<div style={styles.addButtons}>
 					<button style={styles.addButton} disabled={emitters.length === 0} onClick={copyGameConfig} title="Every emitter in the format the games keep (EmitterConfigV1 / V2)">{copied ? "Copied ✓" : "Copy for game"}</button>
-					<button style={styles.addButton} disabled={emitters.length === 0} onClick={() => onAddToScene(emitters.filter((item) => item.visible), getUsedImages())} title="Puts the visible emitters into the Scene Constructor">Add to scene</button>
+					<button style={styles.addButton} disabled={emitters.length === 0} onClick={addAllToScene} title="Puts all emitters into the Scene Constructor; the hidden ones come hidden">Add all to scene</button>
 					<button style={styles.addButton} onClick={exportZip} title="Configs and images; the Scene Constructor can import this zip too">Export .zip</button>
 					<button style={styles.addButton} onClick={() => pickFiles(".zip,.json,image/*", openFiles)} title="A project .zip, an emitter .json (also from the old editor), images or a sheet (.json + image)">Open files…</button>
 				</div>
