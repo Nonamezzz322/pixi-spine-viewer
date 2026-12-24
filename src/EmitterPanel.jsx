@@ -1,7 +1,7 @@
 import React from "react";
 import CurveEditor from "./CurveEditor";
 import { Field, JsonBox, NumberField } from "./fields";
-import { getEmitterConfig } from "./gameConfig";
+import { TRAIL_NOTE, getEmitterConfig } from "./gameConfig";
 import { BUILT_IN_IMAGES, TextureImage } from "./particleImages";
 import { COIN_FRAMES, CONFETTI_IMAGES } from "./particlePresets";
 import { loadCoinFrames } from "./presets";
@@ -18,7 +18,7 @@ const LIFE_VALUES = [
 
 // Every setting of one emitter, for the particle editor and for an emitter in the scene.
 // onChange gets a new config; getTexture gives a texture by its name, or nothing when it is not loaded.
-export default function EmitterPanel({ name, config, styles, onChange, onPickImages, getTexture, onError }) {
+export default function EmitterPanel({ name, config, isMoving, styles, onChange, onPickImages, getTexture, onError }) {
 	const edit = (change) => {
 		const next = structuredClone(config);
 		change(next);
@@ -229,7 +229,7 @@ export default function EmitterPanel({ name, config, styles, onChange, onPickIma
 		);
 	};
 
-	const gameConfig = getEmitterConfig(name, config);
+	const gameConfig = (isMoving ? TRAIL_NOTE + "\n" : "") + getEmitterConfig(name, config);
 	return (
 		<>
 			<div style={{ ...styles.fieldRow, opacity: 0.7 }}>Drag a setting's name left or right to change its number (Shift: 10 times faster)</div>

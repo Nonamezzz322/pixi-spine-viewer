@@ -23,6 +23,8 @@ test("readSceneZip needs scene.json", async () => {
 
 test("an emitter in the scene gets only what changed in the particle editor", () => {
 	const taken = { id: "a", name: "Fire", visible: true, config: { frequency: 0.1 } };
+	const motion = { type: "circle", size: 500, time: 2 };
+	assert.deepEqual(getParticleChanges(taken, { ...taken, motion }), { motion }, "a layer taken before the motion was there gets it too");
 	assert.deepEqual(getParticleChanges(taken, structuredClone(taken)), {});
 	assert.deepEqual(getParticleChanges(taken, { ...taken, visible: false, config: { frequency: 0.2 } }), { visible: false, config: { frequency: 0.2 } });
 	assert.deepEqual(getParticleChanges({}, taken), { name: "Fire", visible: true, config: { frequency: 0.1 } });

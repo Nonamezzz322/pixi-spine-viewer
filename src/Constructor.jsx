@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { Application, BitmapFont, BitmapText, Color, Container, Graphics, Matrix, Point, RenderTexture, Sprite, Text, Texture, filters, utils } from "pixi.js";
 import { Emitter } from "@pixi/particle-emitter";
 import { createSkeletonData, createSpine, readSpineFiles } from "./spine";
-import { Field, JsonBox, NumberInput } from "./fields";
+import { Field, JsonBox, NumberField, NumberInput } from "./fields";
 import EmitterPanel from "./EmitterPanel";
 import { BUILT_IN_IMAGES, getEmitterTexture } from "./particleImages";
 import { DEFAULT_PARTICLE, addTextures, createEmitterConfig, setConfigTextures } from "./particles";
@@ -17,6 +17,7 @@ import BitmapFontEditor from "./BitmapFontEditor";
 import { textFontsReady } from "./fonts";
 import { createBitmapCountup, easeCountup, formatBitmapValue, toNumberText } from "./countup";
 import { getElementConfig } from "./gameConfig";
+import { DEFAULT_MOTION, MOTIONS, getMotionPlace, hasWay } from "./motion";
 import { getPhoneFrame, getWheelChange } from "./view";
 
 const TYPE_LABELS = { static: "Image", spine: "Spine", bitmap: "Bitmap", text: "Text", emitter: "Emitter", fader: "Fader", mask: "Mask" };
@@ -162,6 +163,9 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 	const objectsRef = useRef({});
 	const emittersRef = useRef({});
 	const emitterPartsRef = useRef({});
+	// one clock for every moving emitter, so the emitters of one effect stay together
+	const motionTimeRef = useRef(0);
+	const mouseRef = useRef(null);
 	const slotHoldersRef = useRef({});
 	const incrementsRef = useRef({});
 	const fadesRef = useRef({});
@@ -219,6 +223,15 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 	};
 
 	// an emitter is picked and outlined by its handle, everything else by its own bounds
+	// only the start of new particles moves, the element stays in its place
+	const placeEmitter = (id, emitter) => {
+		const { motion } = elementsRef.current.find((el) => el.id === Number(id));
+		if (!motion) return;
+		const mouse = motion.type === "mouse" && mouseRef.current;
+		const { x, y } = mouse ? emitterPartsRef.current[id].particles.toLocal(mouse) : getMotionPlace(motion, motionTimeRef.current);
+		emitter.updateOwnerPos(x, y);
+	};
+
 	const getPickTarget = (id) => emitterPartsRef.current[id]?.handle || objectsRef.current[id];
 
 	const drawOutline = () => {
@@ -266,9 +279,11 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 		outlineRef.current = outline;
 		app.ticker.add(() => {
 			const dt = app.ticker.deltaMS / 1000;
+			motionTimeRef.current += dt;
 			for (const [id, emitter] of Object.entries(emittersRef.current)) {
 				// an error here would stop the pixi ticker and freeze the whole scene
 				try {
+					placeEmitter(id, emitter);
 					emitter.update(dt);
 				} catch (err) {
 					delete emittersRef.current[id];
@@ -562,6 +577,8 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 			}
 		};
 		const onPointerMove = (e) => {
+			const { left, top } = view.getBoundingClientRect();
+			mouseRef.current = new Point(e.clientX - left, e.clientY - top);
 			const drag = dragRef.current;
 			if (!drag) return;
 			const dx = e.clientX - drag.startX;
@@ -1343,8 +1360,19 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 		placeObjects();
 	};
 
-	const renderEmitterPanel = (el) => (
+	const renderEmitterPanel = (el, motion = el.motion || DEFAULT_MOTION) => (
 		<>
+			<Field label="Motion" styles={styles}>
+				<select style={styles.fieldInput} value={motion.type} onChange={(e) => updateElement(el.id, { motion: { ...motion, type: e.target.value } })} title="Shows the trail of a moving emitter. Only a preview: a game moves its emitters itself">
+					{Object.entries(MOTIONS).map(([type, text]) => <option key={type} value={type}>{text}</option>)}
+				</select>
+			</Field>
+			{hasWay(motion) && (
+				<>
+					<NumberField label="Way width" value={motion.size} step={10} min={1} onChange={(size) => updateElement(el.id, { motion: { ...motion, size } })} styles={styles} />
+					<NumberField label="Lap, s" value={motion.time} step={0.1} min={0.1} onChange={(time) => updateElement(el.id, { motion: { ...motion, time } })} styles={styles} />
+				</>
+			)}
 			<div style={{ display: "flex", gap: "4px", marginBottom: "6px" }}>
 				<button style={styles.queueClearButton} onClick={() => setEmitterConfig(el.id, el.config)}>Restart</button>
 				<button style={styles.queueClearButton} onClick={() => { emittersRef.current[el.id].emit = false; }}>Stop</button>
@@ -1352,6 +1380,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 			<EmitterPanel
 				name={el.name}
 				config={el.config}
+				isMoving={motion.type !== "none"}
 				styles={styles}
 				onChange={(config) => setEmitterConfig(el.id, config)}
 				onPickImages={() => pickFiles("image/*", (files) => loadParticleTextures(el.id, files))}

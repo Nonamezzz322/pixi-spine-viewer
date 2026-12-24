@@ -5,8 +5,8 @@ import { Field, NumberInput } from "./fields";
 import { PreviewEmitter } from "./PreviewEmitter";
 import { loadFileImage } from "./bitmapFonts";
 import { getParticleZip, saveParticleZip } from "./fileSources";
-import { getEmitterConfig } from "./gameConfig";
-import { DEFAULT_MOTION, MOTIONS, getMotionPlace } from "./motion";
+import { TRAIL_NOTE, getEmitterConfig } from "./gameConfig";
+import { DEFAULT_MOTION, MOTIONS, getMotionPlace, hasWay } from "./motion";
 import { BUILT_IN_IMAGES, getBuiltInFile, getEmitterTexture, readSheetImages, sortByName } from "./particleImages";
 import { COIN_FRAMES, PRESET_GROUPS } from "./particlePresets";
 import {
@@ -258,11 +258,17 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 	};
 
 	// the project in the scene's own format, so the Scene Constructor can import the zip too
+	// in the scene every emitter has its own motion
+	const getMovingEmitters = () => {
+		const { byPreset, ...motion } = projectRef.current.motion;
+		return projectRef.current.emitters.map((item) => ({ ...item, motion }));
+	};
+
 	const createZip = async (images) => createSceneZip({
 		version: 1,
 		background,
 		motion: projectRef.current.motion,
-		elements: projectRef.current.emitters.map((item) => ({ type: "emitter", ...item })),
+		elements: getMovingEmitters().map((item) => ({ type: "emitter", ...item })),
 		fonts: [],
 		particleTextures: Object.fromEntries([...images].map(([name, file]) => [name, file.name]))
 	}, new Map([...images.values()].map((file) => [file.name, file])));
@@ -276,7 +282,7 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 	// own images of the project by name
 	const getUsedImages = () => new Map(getUsedNames().filter((name) => imagesRef.current.has(name)).map((name) => [name, imagesRef.current.get(name).file]));
 
-	const addAllToScene = () => onAddToScene(projectRef.current.emitters, getUsedImages());
+	const addAllToScene = () => onAddToScene(getMovingEmitters(), getUsedImages());
 	actionsRef.current = { addAllToScene };
 
 	const openZip = async (zipFile, isNewStep) => {
@@ -344,7 +350,7 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 	const copyGameConfig = async () => {
 		try {
 			const texts = projectRef.current.emitters.map((item) => getEmitterConfig(item.name, item.config));
-			if (projectRef.current.motion.type !== "none") texts.unshift("// For the trail call emitter.updateOwnerPos(x, y) on every frame.\n// Do not move the container of the emitter: the particles would move with it, without a trail.");
+			if (projectRef.current.motion.type !== "none") texts.unshift(TRAIL_NOTE);
 			await navigator.clipboard.writeText(texts.join("\n\n"));
 			setCopied(true);
 			setTimeout(() => setCopied(false), 1500);
@@ -439,7 +445,7 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 			const { config } = item;
 			const { x, y } = toScreen(config.pos);
 			const { motion: way } = projectRef.current;
-			if (way.type !== "none" && way.type !== "mouse") {
+			if (hasWay(way)) {
 				const points = Array.from({ length: 65 }, (_, i) => getMotionPlace(way, (i / 64) * way.time)).flatMap((place) => [x + place.x * scale, y + place.y * scale]);
 				g.lineStyle(1, 0xffffff, 0.25).drawPolygon(points);
 			}
@@ -704,7 +710,7 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 								{Object.entries(MOTIONS).map(([type, text]) => <option key={type} value={type}>{text}</option>)}
 							</select>
 						</label>
-						{motion.type !== "none" && motion.type !== "mouse" && (
+						{hasWay(motion) && (
 							<label style={styles.bonesCheckboxLabel}>
 								Width
 								<NumberInput value={motion.size} step={50} min={1} label="Width of the motion" style={styles.zoomValue} onChange={(size) => size >= 1 && setMotion({ size })} />
@@ -752,6 +758,7 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 								<EmitterPanel
 									name={selected.name}
 									config={selected.config}
+									isMoving={motion.type !== "none"}
 									styles={styles}
 									onChange={(config) => setCheckedConfig(selected.id, config)}
 									onPickImages={() => pickFiles("image/*,.json", openFiles)}

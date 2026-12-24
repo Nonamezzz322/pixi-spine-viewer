@@ -1,8 +1,11 @@
-// How the editor moves the whole effect to show the trail it leaves. It is only a preview: a game moves its emitters itself.
+// How an emitter moves to show the trail it leaves. It is only a preview: a game moves its emitters itself.
 export const MOTIONS = { none: "Stands still", circle: "Circle", line: "There and back", eight: "Figure 8", mouse: "Follows the mouse" };
 
 // size: the width of the way in scene units, time: seconds for one lap
 export const DEFAULT_MOTION = { type: "none", size: 500, time: 2 };
+
+// a way has a size and a lap time
+export const hasWay = ({ type }) => type !== "none" && type !== "mouse";
 
 // The place at a moment, so an emitter played again leaves the same trail.
 // points: where the mouse was, [{ time, x, y }] from old to new

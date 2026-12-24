@@ -50,6 +50,9 @@ export function getElementConfig(el) {
 	return lines.join("\n");
 }
 
+// goes before the config of a moving emitter
+export const TRAIL_NOTE = "// For the trail call emitter.updateOwnerPos(x, y) on every frame.\n// Do not move the container of the emitter: the particles would move with it, without a trail.";
+
 // an emitter as a constant for the game's config file; the images go to upgradeConfig separately
 export function getEmitterConfig(name, config) {
 	const { format, game, art, lost } = toGameConfig(config);
