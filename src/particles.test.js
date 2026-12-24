@@ -1,0 +1,187 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { upgradeConfig } from "@pixi/particle-emitter";
+import { Container } from "@pixi/display";
+import { Texture } from "@pixi/core";
+import { PreviewEmitter } from "./PreviewEmitter.js";
+import { PARTICLE_PRESETS } from "./particlePresets.js";
+import { getEmitterConfig } from "./gameConfig.js";
+import {
+	addTextures, createEmitterConfig, createList, findBehavior, fixLists, getDirection, getEmissionProblem, getEmitMode, getHandles, getListValue, getRate, getShape, getShapeData,
+	getTextureNames, getTurn, moveHandle, multiplySize, parseConfig, setConfigTextures, setCurveUse, setDirection, setEmitMode, setFixedValue, setMove, setRate, setShape, setTextures, setTurn, toGameConfig
+} from "./particles.js";
+
+const clean = (value) => JSON.parse(JSON.stringify(value));
+const toConfig = (game, art) => parseConfig(JSON.stringify(game), art);
+// behaviors do not depend on their order in the list
+const sortBehaviors = (config) => ({ ...config, behaviors: config.behaviors.toSorted((a, b) => a.type.localeCompare(b.type)) });
+const play = (config, time, seed = 1) => new PreviewEmitter(new Container(), setConfigTextures(config, () => Texture.EMPTY), time, seed);
+const getParticles = (emitter) => emitter._parent.children.map(({ x, y, alpha, scale }) => [x, y, alpha, scale.x].map((value) => Math.round(value * 100) / 100));
+
+test("every preset survives the way to the games' format and back", () => {
+	for (const { name, images, config } of PARTICLE_PRESETS) {
+		const start = toConfig(config, images);
+		const { game, art, lost } = toGameConfig(start);
+		assert.deepEqual(lost, [], name);
+		assert.deepEqual(clean(sortBehaviors(toConfig(game, art))), clean(sortBehaviors(start)), name);
+	}
+});
+
+test("what the form can set survives the way to the games' format and back", () => {
+	const changes = {
+		gravity: (c) => setMove(c, "moveAcceleration"),
+		"gravity and spin": (c) => { setMove(c, "moveAcceleration"); setTurn(c, "spin"); },
+		"gravity, upright": (c) => { setTurn(c, "upright"); setMove(c, "moveAcceleration"); },
+		"gravity, then speed with spin": (c) => { setMove(c, "moveAcceleration"); setTurn(c, "spin"); setMove(c, "moveSpeedStatic"); },
+		rectangle: (c) => setShape(c, "rect"),
+		circle: (c) => setShape(c, "torus"),
+		"even circle": (c) => setShape(c, "burst"),
+		"one size": (c) => { setCurveUse(c, "scale", false); setFixedValue(c, "scale", { min: 0.5, max: 2 }); },
+		"one color": (c) => setCurveUse(c, "color", false),
+		"one alpha": (c) => { setCurveUse(c, "alpha", false); setFixedValue(c, "alpha", 0.5); },
+		animation: (c) => setTextures(c, ["a", "b"], "animation"),
+		"images in order": (c) => setTextures(c, ["a", "b"], "order"),
+		"one burst": (c) => setEmitMode(c, "once")
+	};
+	for (const [name, change] of Object.entries(changes)) {
+		const config = createEmitterConfig();
+		change(config);
+		const { game, art, lost } = toGameConfig(config);
+		assert.deepEqual(lost, [], name);
+		assert.deepEqual(clean(sortBehaviors(toConfig(game, art))), clean(sortBehaviors(config)), name);
+	}
+});
+
+test("two-point lists give start / end, longer ones give lists, and lost settings are named", () => {
+	const config = createEmitterConfig();
+	assert.equal(toGameConfig(config).format, "EmitterConfigV1");
+	assert.deepEqual(toGameConfig(config).game.speed, { start: 200, end: 50, minimumSpeedMultiplier: 1 });
+	findBehavior(config, ["alpha"]).config.alpha.list.splice(1, 0, { value: 0.5, time: 0.3 });
+	const { format, game } = toGameConfig(config);
+	assert.equal(format, "EmitterConfigV2");
+	assert.equal(game.minimumSpeedMultiplier, 1);
+	assert.equal(game.alpha.list.length, 3);
+	setShape(config, "torus");
+	getShapeData(config).innerRadius = 40;
+	assert.equal(toGameConfig(config).lost.length, 1);
+	assert.match(getEmitterConfig("Big win 2", config), /^\/\/ NOT kept.*\n\/\/ images for upgradeConfig: 'particle'\nconst BIG_WIN_2_EMITTER_CONFIG: EmitterConfigV2 = \{\n/);
+	assert.match(getEmitterConfig("Fire", config), /\n {8}list: \[\{ time: 0, value: '#ffdd55' \}, \{ time: 1, value: '#ff4400' \}\],\n/);
+	assert.match(getEmitterConfig("Вогонь", config), /\nconst EMITTER_CONFIG: /);
+});
+
+test("a flat or unfinished list does not break the emitter", () => {
+	const config = createEmitterConfig();
+	findBehavior(config, ["alpha"]).config.alpha = createList(1, 1);
+	findBehavior(config, ["scale"]).config.scale = { list: [{ value: 1, time: 0 }, { value: 2, time: 0.4 }, { value: 3, time: 0.8 }] };
+	assert.ok(play(config, 1.5).particleCount > 0);
+	assert.equal(findBehavior(config, ["alpha"]).config.alpha.list.length, 2, "the given config is not changed");
+	assert.equal(findBehavior(fixLists(config), ["scale"]).config.scale.list.at(-1).time, 1);
+});
+
+test("a replayed emitter has the same particles as the one that was playing", () => {
+	for (const time of [0.7, 7.3, 60]) {
+		const config = createEmitterConfig();
+		const playing = play(config, 0);
+		for (let i = 0; i < Math.round(time * 60); i++) playing.update(1 / 60);
+		const replayed = play(config, playing.time);
+		const [a, b] = [playing, replayed].map((emitter) => getParticles(emitter).sort((p, q) => p[0] - q[0]));
+		assert.equal(a.length, b.length);
+		// steps of the replay do not start at the same moments, so a place may differ by a few pixels
+		a.forEach((particle, i) => particle.forEach((value, j) => assert.ok(Math.abs(value - b[i][j]) < 4, `${time} s: ${value} and ${b[i][j]}`)));
+	}
+});
+
+test("a change keeps the other values of the particles, another seed does not", () => {
+	const { random } = Math;
+	const config = createEmitterConfig();
+	const before = getParticles(play(config, 5));
+	findBehavior(config, ["scale"]).config.scale.list[1].value = 3;
+	const after = getParticles(play(config, 5));
+	assert.deepEqual(after.map(([x, y]) => [x, y]), before.map(([x, y]) => [x, y]));
+	assert.notDeepEqual(after.map((particle) => particle[3]), before.map((particle) => particle[3]));
+	assert.notDeepEqual(getParticles(play(config, 5, 2)), after);
+	assert.equal(Math.random, random, "Math.random is given back");
+});
+
+test("emission modes: one burst is one wave, a timed one ends, an endless one goes on", () => {
+	const config = createEmitterConfig();
+	setEmitMode(config, "once");
+	assert.equal(getEmitMode(config), "once");
+	assert.equal(play(config, 0.05).particleCount, 30);
+	assert.equal(play(config, 0.4).particleCount, 30);
+	assert.equal(play(config, 2).particleCount, 0);
+	setEmitMode(config, "time");
+	assert.equal(getEmitMode(config), "time");
+	assert.equal(Math.round(getRate(config)), 30);
+	assert.ok(play(config, 0.9).particleCount > 5);
+	assert.equal(play(config, 3).particleCount, 0);
+	setEmitMode(config, "endless");
+	assert.ok(play(config, 100).particleCount > 5);
+	setRate(config, 2000);
+	assert.match(getEmissionProblem(config), /about 2000 particles/);
+});
+
+test("too short a time is reported, because the library gives nothing then", () => {
+	const config = { ...createEmitterConfig(), frequency: 1, emitterLifetime: 1 };
+	assert.equal(play(config, 0.5).particleCount, 0);
+	assert.match(getEmissionProblem(config), /Nothing comes out/);
+});
+
+test("handles are put back where they are dragged", () => {
+	const config = createEmitterConfig();
+	setShape(config, "rect");
+	setDirection(config, { angle: 270, spread: 40 });
+	const find = (name) => getHandles(config, 1).find((handle) => handle.name === name);
+	moveHandle(config, "move", { x: 50, y: -20 });
+	assert.deepEqual(find("move"), { name: "move", x: 50, y: -20 });
+	moveHandle(config, "size", { x: 50 + 150, y: -20 + 30 });
+	assert.deepEqual(getShapeData(config), { x: -150, y: -30, w: 300, h: 60 });
+	moveHandle(config, "direction", { x: 50, y: 80 });
+	assert.deepEqual(getDirection(config), { angle: 90, spread: 40 });
+	moveHandle(config, "spread", { x: 50 + 60, y: -20 });
+	assert.deepEqual(getDirection(config), { angle: 90, spread: 180 });
+	setShape(config, "torus");
+	moveHandle(config, "radius", { x: 50 + 30, y: -20 + 40 });
+	assert.equal(getShapeData(config).radius, 50);
+	assert.equal(getShape(config), "torus");
+});
+
+test("the turn of the images follows the movement", () => {
+	const config = createEmitterConfig();
+	setTurn(config, "spin");
+	setMove(config, "moveAcceleration");
+	assert.equal(getTurn(config), "spin");
+	assert.equal(findBehavior(config, ["moveAcceleration"]).config.rotate, false);
+	setTurn(config, "along");
+	assert.equal(getTurn(config), "along");
+	assert.equal(findBehavior(config, ["noRotation"]), undefined);
+	// the base-slot coins: gravity turns the images, the spin in the config does nothing
+	const coins = toConfig({ lifetime: { min: 2, max: 3 }, frequency: 0.005, speed: { start: 3500, end: 0 }, acceleration: { x: 0, y: 5000 }, rotationSpeed: { min: 100, max: 360 } }, ["a", "b"]);
+	assert.equal(getTurn(coins), "along");
+});
+
+test("values between points, for numbers and colors", () => {
+	assert.equal(getListValue(createList(0, 10).list, 0.25), 2.5);
+	assert.equal(getListValue(createList("#000000", "ffffff").list, 0.5), "#808080");
+	assert.equal(getListValue(createList(1, 0).list, 0), 1);
+});
+
+test("own images replace the built-in one, then add up; the size on the screen can be kept", () => {
+	const config = createEmitterConfig();
+	addTextures(config, ["a.png"], ["particle"]);
+	assert.deepEqual(getTextureNames(config), ["a.png"]);
+	addTextures(config, ["b.png", "a.png"], ["particle"]);
+	assert.deepEqual(getTextureNames(config), ["a.png", "b.png"]);
+	assert.equal(findBehavior(config, ["textureRandom"]).config.textures.length, 2);
+	multiplySize(config, 0.25);
+	assert.deepEqual(findBehavior(config, ["scale"]).config.scale.list.map((node) => node.value), [0.25, 0.075]);
+});
+
+test("configs of the old editor are read, other JSON is not", () => {
+	const config = parseConfig(JSON.stringify({ alpha: { start: 1, end: 0 }, lifetime: { min: 1, max: 2 }, frequency: 0.1, autoUpdate: true, spawnType: "circle", spawnCircle: { x: 0, y: 0, r: 10 } }), ["particle"]);
+	assert.equal(getShape(config), "torus");
+	assert.deepEqual(config.pos, { x: 0, y: 0 });
+	assert.equal("autoUpdate" in config, false);
+	assert.throws(() => parseConfig("{\"frames\":{}}", ["particle"]), /not an emitter config/);
+	assert.equal(upgradeConfig(config, []), config);
+});

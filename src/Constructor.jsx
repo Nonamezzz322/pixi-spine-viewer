@@ -1,12 +1,15 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Application, BitmapFont, BitmapText, Color, Container, Graphics, Matrix, Point, RenderTexture, Sprite, Text, Texture, filters } from "pixi.js";
-import { Emitter, upgradeConfig } from "@pixi/particle-emitter";
+import { Application, BitmapFont, BitmapText, Color, Container, Graphics, Matrix, Point, RenderTexture, Sprite, Text, Texture, filters, utils } from "pixi.js";
+import { Emitter } from "@pixi/particle-emitter";
 import { createSkeletonData, createSpine, readSpineFiles } from "./spine";
 import { Field, JsonBox, NumberInput } from "./fields";
+import EmitterPanel from "./EmitterPanel";
+import { BUILT_IN_IMAGES, getEmitterTexture } from "./particleImages";
+import { DEFAULT_PARTICLE, addTextures, createEmitterConfig, setConfigTextures } from "./particles";
 import { COIN_FRAMES, EMITTER_PRESETS, createPresetConfig, loadCoinFrames } from "./presets";
 import { exportSheet, getFontFiles, installBitmapFont, loadDefaultBitmapFont, readFntGlyphs, readImageGlyphs, readSavedFont, readSheetGlyphs, removeBitmapFont, serializeFont } from "./bitmapFonts";
 import { SCENE_KEY, createSceneZip, downloadFile, findAssetFile, getElementFiles, readSceneZip, serializeElement } from "./scene";
-import { canKeepFileAccess, clearSavedFiles, getImportedZip, getPickedSource, pickFilesKeepingAccess, readSavedFile, saveImportedZip, saveSource } from "./fileSources";
+import { canKeepFileAccess, clearSavedFiles, getImportedZip, getPickedSource, pickFilesKeepingAccess, readSavedFile, saveImportedZip, saveSceneFiles, saveSource } from "./fileSources";
 import { DEFAULT_MASK_POINTS, findPolygonHandle, getEdgeMiddle, isInsidePolygon } from "./polygon";
 import TextStyleEditor from "./TextStyleEditor";
 import BitmapFontEditor from "./BitmapFontEditor";
@@ -18,7 +21,6 @@ import { getPhoneFrame, getWheelChange } from "./view";
 const TYPE_LABELS = { static: "Image", spine: "Spine", bitmap: "Bitmap", text: "Text", emitter: "Emitter", fader: "Fader", mask: "Mask" };
 // screen pixels around a mask point or edge middle that grab it
 const MASK_HANDLE_RADIUS = 9;
-const DEFAULT_PARTICLE = "particle";
 // coin rain presets start below the scene centre, the coins fly up from there
 const PRESET_EMITTER_Y = 500;
 const MIN_ZOOM = 0.05;
@@ -75,74 +77,6 @@ const PhoneBars = ({ phone, style }) => {
 
 const VIEWPORTS = [["desktop", "Desktop"], ["landscape", "iPhone 16 Pro landscape"], ["portrait", "iPhone 16 Pro portrait"]];
 
-// soft white dot, registered by name so emitter configs stay short and readable
-Texture.addToCache((() => {
-	const canvas = document.createElement("canvas");
-	canvas.width = canvas.height = 32;
-	const ctx = canvas.getContext("2d");
-	const gradient = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
-	gradient.addColorStop(0, "rgba(255,255,255,1)");
-	gradient.addColorStop(1, "rgba(255,255,255,0)");
-	ctx.fillStyle = gradient;
-	ctx.fillRect(0, 0, 32, 32);
-	return Texture.from(canvas);
-})(), DEFAULT_PARTICLE);
-
-const list = (start, end) => ({ list: [{ value: start, time: 0 }, { value: end, time: 1 }] });
-
-// behaviors the form edits as a start -> end pair; `conflicts` are removed when one is turned on
-const LIST_BEHAVIORS = [
-	{ type: "alpha", key: "alpha", label: "Alpha", step: 0.05, conflicts: ["alphaStatic"], create: () => ({ alpha: list(1, 0) }) },
-	{ type: "scale", key: "scale", label: "Scale", step: 0.05, conflicts: ["scaleStatic"], create: () => ({ scale: list(1, 0.3), minMult: 1 }) },
-	{ type: "color", key: "color", label: "Color", conflicts: ["colorStatic"], create: () => ({ color: list("#ffffff", "#ffffff") }) },
-	{ type: "moveSpeed", key: "speed", label: "Speed", step: 10, conflicts: ["moveSpeedStatic", "moveAcceleration", "movePath"], create: () => ({ speed: list(200, 50), minMult: 1 }) }
-];
-const ACCELERATION = { type: "moveAcceleration", conflicts: ["moveSpeed", "moveSpeedStatic", "movePath"], create: () => ({ accel: { x: 0, y: 500 }, minStart: 300, maxStart: 300, rotate: true, maxSpeed: 0 }) };
-const DIRECTION = { type: "rotationStatic", conflicts: ["rotation", "noRotation"], create: () => ({ min: 0, max: 360 }) };
-const SPAWN_TYPES = ["spawnPoint", "spawnShape", "spawnBurst"];
-const SHAPES = {
-	point: () => ({ type: "spawnPoint", config: {} }),
-	torus: () => ({ type: "spawnShape", config: { type: "torus", data: { x: 0, y: 0, radius: 100, innerRadius: 0, affectRotation: false } } }),
-	rect: () => ({ type: "spawnShape", config: { type: "rect", data: { x: -100, y: -50, w: 200, h: 100 } } }),
-	burst: () => ({ type: "spawnBurst", config: { start: 0, spacing: 30, distance: 0 } })
-};
-const TEXTURE_TYPES = ["textureSingle", "textureRandom", "textureOrdered", "animatedSingle", "animatedRandom"];
-
-const createEmitterConfig = () => ({
-	lifetime: { min: 0.5, max: 1.5 },
-	frequency: 0.02,
-	spawnChance: 1,
-	particlesPerWave: 1,
-	emitterLifetime: -1,
-	maxParticles: 500,
-	pos: { x: 0, y: 0 },
-	addAtBack: false,
-	behaviors: [
-		{ type: "alpha", config: { alpha: list(1, 0) } },
-		{ type: "scale", config: { scale: list(1, 0.3), minMult: 1 } },
-		{ type: "color", config: { color: list("#ffdd55", "#ff4400") } },
-		{ type: "moveSpeed", config: { speed: list(200, 50), minMult: 1 } },
-		{ type: "rotationStatic", config: DIRECTION.create() },
-		SHAPES.point(),
-		{ type: "textureSingle", config: { texture: DEFAULT_PARTICLE } }
-	]
-});
-
-// particle-emitter keeps only the first node of a list whose values are all the same, then crashes on every update,
-// so the emitter gets a copy with one more node in such lists
-const fixFlatLists = (config) => {
-	const copy = structuredClone(config);
-	for (const behavior of copy.behaviors) {
-		for (const value of Object.values(behavior.config || {})) {
-			const nodes = value?.list;
-			if (Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 2 && nodes.every((node) => node.value === nodes[0].value)) {
-				value.list = [0, 0.5, 1].map((time) => ({ value: nodes[0].value, time }));
-			}
-		}
-	}
-	return copy;
-};
-
 const slotMatrix = new Matrix();
 const FLIP_Y = new Matrix(1, 0, 0, -1, 0, 0);
 
@@ -191,26 +125,6 @@ const getPictureArea = (target, skipped) => {
 // gsap's default ease, which the game's fader tween uses
 const easeFade = (progress) => 1 - (1 - progress) ** 2;
 
-const findBehavior = (config, types) => config.behaviors.find((b) => types.includes(b.type));
-const removeBehaviors = (config, types) => {
-	config.behaviors = config.behaviors.filter((b) => !types.includes(b.type));
-};
-const toggleBehavior = (config, def, on) => {
-	if (on) {
-		removeBehaviors(config, def.conflicts);
-		config.behaviors.push({ type: def.type, config: def.create() });
-	} else {
-		removeBehaviors(config, [def.type]);
-	}
-};
-const getShapeName = (b) => (!b || b.type === "spawnPoint" ? "point" : b.type === "spawnBurst" ? "burst" : b.config.type);
-const getTextureNames = (config) => {
-	const b = findBehavior(config, TEXTURE_TYPES);
-	if (b?.type === "textureSingle") return [b.config.texture];
-	if (b?.type === "textureRandom" || b?.type === "textureOrdered") return b.config.textures;
-	return null;
-};
-const toColor = (value) => (String(value).startsWith("#") ? value : "#" + value);
 const getBaseName = (path) => path.split("/").pop().replace(/\.[^.]+$/, "");
 const isImage = (file) => file.type.startsWith("image/");
 // bitmap-value's scaleText: shrinks the bitmap to the width budget, never grows it;
@@ -221,7 +135,7 @@ const fitBitmap = (obj, el, scale) => {
 	obj.scale.set(scale * fitScale);
 };
 
-export default function Constructor({ styles, active }) {
+export default function Constructor({ styles, active, actionsRef }) {
 	const [elements, setElements] = useState([]);
 	const [selectedId, setSelectedId] = useState(null);
 	const [bitmapFonts, setBitmapFonts] = useState({});
@@ -949,7 +863,7 @@ export default function Constructor({ styles, active }) {
 	const setEmitterConfig = (id, config) => {
 		let emitter;
 		try {
-			emitter = new Emitter(emitterPartsRef.current[id].particles, fixFlatLists(config));
+			emitter = new Emitter(emitterPartsRef.current[id].particles, setConfigTextures(config, getEmitterTexture));
 		} catch (err) {
 			setErrorMsg("Emitter config error: " + err.message);
 			return;
@@ -967,7 +881,7 @@ export default function Constructor({ styles, active }) {
 		const particles = new Container();
 		const handle = createEmitterHandle();
 		container.addChild(particles, handle);
-		const emitter = new Emitter(particles, fixFlatLists(config));
+		const emitter = new Emitter(particles, setConfigTextures(config, getEmitterTexture));
 		emitter.emit = true;
 		const id = addElement("emitter", container, { config, ...props });
 		emittersRef.current[id] = emitter;
@@ -1086,23 +1000,21 @@ export default function Constructor({ styles, active }) {
 		});
 		if (names.length === 0) return;
 		const config = structuredClone(elementsRef.current.find((el) => el.id === id).config);
-		removeBehaviors(config, TEXTURE_TYPES);
-		config.behaviors.push(names.length === 1 ? { type: "textureSingle", config: { texture: names[0] } } : { type: "textureRandom", config: { textures: names } });
+		addTextures(config, names, BUILT_IN_IMAGES);
 		setEmitterConfig(id, config);
 	};
 
-	const applyJson = (text) => {
-		let config;
-		try {
-			config = JSON.parse(text);
-		} catch (err) {
-			setErrorMsg("JSON error: " + err.message);
-			return;
+	// emitters from the particle editor with their own images by name
+	const addParticles = (emitters, images) => {
+		for (const [name, file] of images) {
+			assetsRef.current.set(file.name, file);
+			registerParticleTexture(name, file);
+			particleFilesRef.current[name] = file.name;
 		}
-		// configs from the old Pixi Particles Editor have no behaviors list
-		if (!config.behaviors) config = upgradeConfig(config, getTextureNames(selected.config) || [DEFAULT_PARTICLE]);
-		setEmitterConfig(selected.id, config);
+		for (const { name, config } of emitters) addEmitter(structuredClone(config), { name });
+		saveSceneFiles([...images.values()]).catch((err) => setErrorMsg("The images are not kept for a reload: " + err.message));
 	};
+	actionsRef.current = { addParticles };
 
 	const deleteElement = (id) => {
 		const el = elementsRef.current.find((item) => item.id === id);
@@ -1244,7 +1156,7 @@ export default function Constructor({ styles, active }) {
 			}
 		}
 		// emitters made from the presets use the coin frames
-		if (JSON.stringify(scene.elements).includes(COIN_FRAMES[0])) await loadCoinFrames().catch((err) => setErrorMsg("Coin frames failed to load: " + err.message));
+		if (COIN_FRAMES.some((name) => JSON.stringify(scene.elements).includes(name))) await loadCoinFrames().catch((err) => setErrorMsg("Coin frames failed to load: " + err.message));
 		const newIds = {};
 		for (const { id, ...data } of scene.elements) {
 			let newId = null;
@@ -1420,153 +1332,23 @@ export default function Constructor({ styles, active }) {
 		placeObjects();
 	};
 
-	const renderEmitterPanel = (el) => {
-		const config = el.config;
-		const editConfig = (mutate) => {
-			const next = structuredClone(config);
-			mutate(next);
-			setEmitterConfig(el.id, next);
-		};
-		const number = (value, onChange, step) => <NumberInput value={value} onChange={onChange} step={step} style={styles.fieldInput} />;
-		const shape = findBehavior(config, SPAWN_TYPES);
-		const shapeName = getShapeName(shape);
-		const acceleration = findBehavior(config, [ACCELERATION.type]);
-		const direction = findBehavior(config, [DIRECTION.type]);
-		const blend = findBehavior(config, ["blendMode"])?.config.blendMode || "normal";
-		const textureNames = getTextureNames(config);
-		return (
-			<>
-				<div style={{ display: "flex", gap: "4px", marginBottom: "6px" }}>
-					<button style={styles.queueClearButton} onClick={() => setEmitterConfig(el.id, config)}>Restart</button>
-					<button style={styles.queueClearButton} onClick={() => { emittersRef.current[el.id].emit = false; }}>Stop</button>
-				</div>
-				<div style={styles.trackItem}>
-					<div style={styles.trackLabel}>Emission</div>
-					<Field label="Frequency, s" styles={styles}>{number(config.frequency, (v) => editConfig((c) => { c.frequency = v; }), 0.005)}</Field>
-					<Field label="Per wave" styles={styles}>{number(config.particlesPerWave ?? 1, (v) => editConfig((c) => { c.particlesPerWave = v; }))}</Field>
-					<Field label="Max particles" styles={styles}>{number(config.maxParticles, (v) => editConfig((c) => { c.maxParticles = v; }), 10)}</Field>
-					<Field label="Spawn chance" styles={styles}>{number(config.spawnChance ?? 1, (v) => editConfig((c) => { c.spawnChance = v; }), 0.05)}</Field>
-					<Field label="Emitter life, s" styles={styles}>{number(config.emitterLifetime ?? -1, (v) => editConfig((c) => { c.emitterLifetime = v; }), 0.5)}</Field>
-					<Field label="Life min, s" styles={styles}>{number(config.lifetime.min, (v) => editConfig((c) => { c.lifetime.min = v; }), 0.1)}</Field>
-					<Field label="Life max, s" styles={styles}>{number(config.lifetime.max, (v) => editConfig((c) => { c.lifetime.max = v; }), 0.1)}</Field>
-					<label style={styles.trimCheckboxLabel}>
-						<input type="checkbox" checked={!!config.addAtBack} onChange={(e) => editConfig((c) => { c.addAtBack = e.target.checked; })} />
-						New particles behind old
-					</label>
-				</div>
-				<div style={styles.trackItem}>
-					<div style={styles.trackLabel}>Spawn shape</div>
-					<select style={{ ...styles.fieldInput, width: "100%", marginBottom: "4px" }} value={shapeName} onChange={(e) => editConfig((c) => { removeBehaviors(c, SPAWN_TYPES); c.behaviors.push(SHAPES[e.target.value]()); })}>
-						<option value="point">Point</option>
-						<option value="torus">Circle / ring</option>
-						<option value="rect">Rectangle</option>
-						<option value="burst">Burst</option>
-						<option value="polygonalChain" disabled>Polygon (edit in JSON)</option>
-					</select>
-					{shapeName === "torus" && (
-						<>
-							<Field label="Radius" styles={styles}>{number(shape.config.data.radius, (v) => editConfig((c) => { findBehavior(c, SPAWN_TYPES).config.data.radius = v; }), 5)}</Field>
-							<Field label="Inner radius" styles={styles}>{number(shape.config.data.innerRadius || 0, (v) => editConfig((c) => { findBehavior(c, SPAWN_TYPES).config.data.innerRadius = v; }), 5)}</Field>
-							<label style={styles.trimCheckboxLabel}>
-								<input type="checkbox" checked={!!shape.config.data.affectRotation} onChange={(e) => editConfig((c) => { findBehavior(c, SPAWN_TYPES).config.data.affectRotation = e.target.checked; })} />
-								Fly out from the center
-							</label>
-						</>
-					)}
-					{shapeName === "rect" && (
-						<>
-							<Field label="Width" styles={styles}>{number(shape.config.data.w, (v) => editConfig((c) => { Object.assign(findBehavior(c, SPAWN_TYPES).config.data, { w: v, x: -v / 2 }); }), 10)}</Field>
-							<Field label="Height" styles={styles}>{number(shape.config.data.h, (v) => editConfig((c) => { Object.assign(findBehavior(c, SPAWN_TYPES).config.data, { h: v, y: -v / 2 }); }), 10)}</Field>
-						</>
-					)}
-					{shapeName === "burst" && (
-						<>
-							<Field label="Spacing, °" styles={styles}>{number(shape.config.spacing, (v) => editConfig((c) => { findBehavior(c, SPAWN_TYPES).config.spacing = v; }), 5)}</Field>
-							<Field label="Start angle, °" styles={styles}>{number(shape.config.start || 0, (v) => editConfig((c) => { findBehavior(c, SPAWN_TYPES).config.start = v; }), 5)}</Field>
-							<Field label="Distance" styles={styles}>{number(shape.config.distance || 0, (v) => editConfig((c) => { findBehavior(c, SPAWN_TYPES).config.distance = v; }), 5)}</Field>
-						</>
-					)}
-				</div>
-				{LIST_BEHAVIORS.map((def) => {
-					const behavior = findBehavior(config, [def.type]);
-					const values = behavior?.config[def.key]?.list;
-					const valueInput = (index) => (def.type === "color"
-						? <input type="color" style={styles.fieldInput} value={toColor(values[index].value)} onChange={(e) => editConfig((c) => { findBehavior(c, [def.type]).config[def.key].list[index].value = e.target.value; })} />
-						: number(values[index].value, (v) => editConfig((c) => { findBehavior(c, [def.type]).config[def.key].list[index].value = v; }), def.step));
-					return (
-						<div key={def.type} style={styles.trackItem}>
-							<label style={styles.trimCheckboxLabel}>
-								<input type="checkbox" checked={!!behavior} onChange={(e) => editConfig((c) => toggleBehavior(c, def, e.target.checked))} />
-								<b>{def.label}</b>
-							</label>
-							{values && (
-								<>
-									<Field label="Start" styles={styles}>{valueInput(0)}</Field>
-									<Field label="End" styles={styles}>{valueInput(values.length - 1)}</Field>
-								</>
-							)}
-							{behavior && !values && <div style={styles.fieldRow}>Edit in JSON</div>}
-						</div>
-					);
-				})}
-				<div style={styles.trackItem}>
-					<label style={styles.trimCheckboxLabel}>
-						<input type="checkbox" checked={!!acceleration} onChange={(e) => editConfig((c) => toggleBehavior(c, ACCELERATION, e.target.checked))} />
-						<b>Acceleration (gravity)</b>
-					</label>
-					{acceleration && (
-						<>
-							<Field label="Start speed" styles={styles}>{number(acceleration.config.minStart, (v) => editConfig((c) => { Object.assign(findBehavior(c, [ACCELERATION.type]).config, { minStart: v, maxStart: v }); }), 10)}</Field>
-							<Field label="Accel X" styles={styles}>{number(acceleration.config.accel.x, (v) => editConfig((c) => { findBehavior(c, [ACCELERATION.type]).config.accel.x = v; }), 10)}</Field>
-							<Field label="Accel Y" styles={styles}>{number(acceleration.config.accel.y, (v) => editConfig((c) => { findBehavior(c, [ACCELERATION.type]).config.accel.y = v; }), 10)}</Field>
-							<Field label="Max speed" styles={styles}>{number(acceleration.config.maxSpeed || 0, (v) => editConfig((c) => { findBehavior(c, [ACCELERATION.type]).config.maxSpeed = v; }), 10)}</Field>
-						</>
-					)}
-				</div>
-				<div style={styles.trackItem}>
-					<label style={styles.trimCheckboxLabel}>
-						<input type="checkbox" checked={!!direction} onChange={(e) => editConfig((c) => toggleBehavior(c, DIRECTION, e.target.checked))} />
-						<b>Direction</b>
-					</label>
-					{direction && (
-						<>
-							<Field label="Min angle, °" styles={styles}>{number(direction.config.min, (v) => editConfig((c) => { findBehavior(c, [DIRECTION.type]).config.min = v; }), 5)}</Field>
-							<Field label="Max angle, °" styles={styles}>{number(direction.config.max, (v) => editConfig((c) => { findBehavior(c, [DIRECTION.type]).config.max = v; }), 5)}</Field>
-						</>
-					)}
-				</div>
-				<div style={styles.trackItem}>
-					<Field label="Blend mode" styles={styles}>
-						<select style={styles.fieldInput} value={blend} onChange={(e) => editConfig((c) => {
-							removeBehaviors(c, ["blendMode"]);
-							if (e.target.value !== "normal") c.behaviors.push({ type: "blendMode", config: { blendMode: e.target.value } });
-						})}>
-							<option value="normal">Normal</option>
-							<option value="add">Add</option>
-							<option value="multiply">Multiply</option>
-							<option value="screen">Screen</option>
-						</select>
-					</Field>
-					<Field label="Textures" styles={styles}>
-						<span style={styles.layerName} title={textureNames?.join(", ")}>{textureNames ? textureNames.join(", ") : "animated (JSON)"}</span>
-					</Field>
-					<div style={{ display: "flex", gap: "4px" }}>
-						<button style={styles.queueClearButton} onClick={() => pickFiles("image/*", (files) => loadParticleTextures(el.id, files))} title="One image or several (random per particle)">Load…</button>
-						<button style={styles.queueClearButton} onClick={() => editConfig((c) => { removeBehaviors(c, TEXTURE_TYPES); c.behaviors.push({ type: "textureSingle", config: { texture: DEFAULT_PARTICLE } }); })}>Default dot</button>
-						<button
-							style={styles.queueClearButton}
-							title="The coin frames of base-slot, a random frame per particle"
-							onClick={() => loadCoinFrames()
-								.then(() => editConfig((c) => { removeBehaviors(c, TEXTURE_TYPES); c.behaviors.push({ type: "textureRandom", config: { textures: COIN_FRAMES } }); }))
-								.catch((err) => setErrorMsg("Coin frames failed to load: " + err.message))}
-						>Coins</button>
-					</div>
-				</div>
-				<div style={styles.trackLabel}>Config JSON (any behaviors, old editor format works too)</div>
-				<JsonBox value={JSON.stringify(config, null, 2)} onApply={applyJson} styles={styles} rows={14} />
-			</>
-		);
-	};
+	const renderEmitterPanel = (el) => (
+		<>
+			<div style={{ display: "flex", gap: "4px", marginBottom: "6px" }}>
+				<button style={styles.queueClearButton} onClick={() => setEmitterConfig(el.id, el.config)}>Restart</button>
+				<button style={styles.queueClearButton} onClick={() => { emittersRef.current[el.id].emit = false; }}>Stop</button>
+			</div>
+			<EmitterPanel
+				name={el.name}
+				config={el.config}
+				styles={styles}
+				onChange={(config) => setEmitterConfig(el.id, config)}
+				onPickImages={() => pickFiles("image/*", (files) => loadParticleTextures(el.id, files))}
+				getTexture={(name) => utils.TextureCache[name]}
+				onError={setErrorMsg}
+			/>
+		</>
+	);
 
 	// a character the font has no glyph for is just not drawn, so it is named here
 	const renderMissingGlyphs = (el) => {

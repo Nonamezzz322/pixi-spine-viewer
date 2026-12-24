@@ -16,7 +16,7 @@ const loadImage = (url) => new Promise((resolve, reject) => {
 });
 
 // a loaded image stays drawable after its blob URL is revoked
-const loadFileImage = async (file) => {
+export const loadFileImage = async (file) => {
 	const url = URL.createObjectURL(file);
 	try {
 		return await loadImage(url);
@@ -51,8 +51,8 @@ const createGlyph = (char, image, rect, metrics = {}, file = "") => {
 	};
 };
 
-// TexturePacker / @gamzix/packer sheet; frame names are characters or dot, comma, usd…
-export async function readSheetGlyphs(files) {
+// TexturePacker / @gamzix/packer sheet: the .json and its image
+export async function readSheet(files) {
 	const jsonFile = files.find((file) => file.name.toLowerCase().endsWith(".json"));
 	if (!jsonFile) throw new Error("pick the sheet .json together with its image");
 	const json = JSON.parse(await jsonFile.text());
@@ -61,13 +61,18 @@ export async function readSheetGlyphs(files) {
 	if (!imageFile) throw new Error(`sheet image ${imageName} not found`);
 	const image = await loadFileImage(imageFile);
 	const frames = Array.isArray(json.frames) ? json.frames.map((frame) => [frame.filename, frame]) : Object.entries(json.frames);
+	for (const [name, data] of frames) if (data.rotated) throw new Error(`frame ${name} is rotated, pack the sheet without rotation`);
+	return { name: getBaseName(jsonFile.name), image, imageFile, frames };
+}
+
+// frame names are characters or dot, comma, usd…
+export async function readSheetGlyphs(files) {
+	const { name: sheetName, image, imageFile, frames } = await readSheet(files);
 	const glyphs = frames.map(([name, data]) => {
-		if (data.rotated) throw new Error(`frame ${name} is rotated, pack the sheet without rotation`);
-		const { x, y, w, h } = data.frame;
 		const metrics = data.trimmed ? { xoffset: data.spriteSourceSize.x, yoffset: data.spriteSourceSize.y, xadvance: data.sourceSize.w } : {};
-		return createGlyph(getCharFromName(getBaseName(name) || name), image, { x, y, w, h }, metrics, imageFile.name);
+		return createGlyph(getCharFromName(getBaseName(name) || name), image, data.frame, metrics, imageFile.name);
 	});
-	return { name: getBaseName(jsonFile.name), glyphs };
+	return { name: sheetName, glyphs };
 }
 
 // one image per glyph, named like the game's raw folder: 0.png, 1.png, dot.png…

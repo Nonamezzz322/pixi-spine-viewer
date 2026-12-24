@@ -1,12 +1,17 @@
+import { toGameConfig } from "./particles.js";
+
 // an element as a piece of the game's TypeScript config: single quotes, 4 spaces, tint as 0x number
 const quote = (value) => `'${String(value).replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
 
 // numbers only, like { x, y } or { landscape: { x, y }, portrait: { x, y } }: written on one line
 const isFlat = (value) => typeof value === "number" || (!!value && typeof value === "object" && !Array.isArray(value) && Object.values(value).every(isFlat));
 
+// a point of an emitter's list, a color too
+const isPoint = (value) => value?.time !== undefined && value.value !== undefined;
+
 const toTs = (value, indent = "") => {
 	if (typeof value === "string") return quote(value);
-	if (Array.isArray(value)) return `[${value.map((item) => toTs(item, indent)).join(", ")}]`;
+	if (Array.isArray(value)) return `[${value.map((item) => (isPoint(item) ? `{ time: ${item.time}, value: ${toTs(item.value)} }` : toTs(item, indent))).join(", ")}]`;
 	if (value && typeof value === "object") {
 		const entries = Object.entries(value);
 		if (isFlat(value)) return `{ ${entries.map(([key, item]) => `${key}: ${toTs(item)}`).join(", ")} }`;
@@ -43,4 +48,15 @@ export function getElementConfig(el) {
 	}
 	if (el.type === "text") lines.push(...toLines({ style: el.style }));
 	return lines.join("\n");
+}
+
+// an emitter as a constant for the game's config file; the images go to upgradeConfig separately
+export function getEmitterConfig(name, config) {
+	const { format, game, art, lost } = toGameConfig(config);
+	const prefix = name.replace(/[^a-z0-9]+/gi, "_").replace(/^[\d_]+|_+$/g, "").toUpperCase();
+	return [
+		...lost.map((text) => `// NOT kept, this format has no place for it: ${text}`),
+		`// images for upgradeConfig: ${toTs(art).replace(/\s*\n\s*/g, " ")}`,
+		`const ${prefix && `${prefix}_`}EMITTER_CONFIG: ${format} = ${toTs(game)};`
+	].join("\n");
 }

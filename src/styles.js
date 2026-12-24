@@ -547,6 +547,60 @@ export const getStyles = (theme, uiScale = 1) => {
 			width: `${scaleFactor * 90}px`,
 			flexShrink: 0
 		},
+		dragLabel: {
+			width: `${scaleFactor * 90}px`,
+			flexShrink: 0,
+			cursor: "ew-resize",
+			touchAction: "none",
+			userSelect: "none"
+		},
+		foldHeader: {
+			cursor: "pointer",
+			fontSize: `${scaleFactor * 14}px`,
+			fontWeight: "bold",
+			marginBottom: `${scaleFactor * 6}px`,
+			userSelect: "none"
+		},
+		curveBox: (isColor) => ({
+			position: "relative",
+			// room for the points at the ends
+			margin: `${scaleFactor * 8}px ${scaleFactor * 8}px ${scaleFactor * 10}px`,
+			height: `${scaleFactor * (isColor ? 24 : 90)}px`,
+			border: `1px solid ${currentTheme.inputBorder}`,
+			borderRadius: `${scaleFactor * 3}px`,
+			backgroundColor: currentTheme.inputBg,
+			cursor: "copy",
+			touchAction: "none",
+			userSelect: "none"
+		}),
+		curvePoint: (active) => ({
+			position: "absolute",
+			width: `${scaleFactor * 14}px`,
+			height: `${scaleFactor * 14}px`,
+			transform: "translate(-50%, -50%)",
+			padding: 0,
+			borderRadius: "50%",
+			border: `2px solid ${active ? "#00aaff" : "#ffffff"}`,
+			boxShadow: "0 0 0 1px rgba(0,0,0,0.6)",
+			backgroundColor: active ? "#ffffff" : "#6699FF",
+			cursor: "move",
+			touchAction: "none"
+		}),
+		curveScale: {
+			position: "absolute",
+			right: `${scaleFactor * 4}px`,
+			fontSize: `${scaleFactor * 10}px`,
+			opacity: 0.6,
+			pointerEvents: "none"
+		},
+		imageButton: {
+			display: "flex",
+			padding: `${scaleFactor * 2}px`,
+			border: `1px solid ${currentTheme.inputBorder}`,
+			borderRadius: `${scaleFactor * 3}px`,
+			background: "#444444",
+			cursor: "pointer"
+		},
 		fieldInput: {
 			flex: 1,
 			minWidth: 0,

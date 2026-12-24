@@ -1,12 +1,16 @@
 // Where every picked file came from, so the scene can read the same files again after a reload.
 // A page can not open a file by its path; the File System Access API (Chrome, Edge) gives handles
 // that can be kept in IndexedDB and read later, after the user allows it once more if the browser asks.
-// An imported scene zip is kept whole instead, so it is read again in any browser without asking.
+// An imported scene zip is kept whole instead, so it is read again in any browser without asking,
+// and so are the project of the particle editor and the images it gives to the scene.
 
 const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"];
 const STORES = ["handles", "sources", "zip"];
 // stores of the paytable constructor, which moved to its own project
 const OLD_STORES = ["images", "folders"];
+// keys of the "zip" store
+const PARTICLES_KEY = "particles";
+const FILE_KEY = "file:";
 const sources = new WeakMap();
 let database = null;
 
@@ -53,7 +57,30 @@ export const saveImportedZip = async (zipFile, paths) => {
 
 export const getImportedZip = () => useStore("zip", "readonly", (store) => store.get("last"));
 
-export const clearSavedFiles = () => Promise.all(STORES.map((name) => useStore(name, "readwrite", (store) => store.clear())));
+// images from the particle editor have no place on the disk to be read from again
+export const saveSceneFiles = async (files) => {
+	const copies = await Promise.all(files.map(async (file) => new File([await file.arrayBuffer()], file.name, { type: file.type })));
+	await useStore("zip", "readwrite", (store) => {
+		for (const file of copies) store.put(file, FILE_KEY + file.name);
+	});
+	await useStore("sources", "readwrite", (store) => {
+		for (const file of copies) store.delete(file.name);
+	});
+};
+
+export const saveParticleZip = (zip) => useStore("zip", "readwrite", (store) => store.put(zip, PARTICLES_KEY));
+
+export const getParticleZip = () => useStore("zip", "readonly", (store) => store.get(PARTICLES_KEY));
+
+// forgets the files of the scene; the project of the particle editor stays
+export const clearSavedFiles = () => Promise.all(STORES.map((name) => useStore(name, "readwrite", (store) => {
+	if (name !== "zip") {
+		store.clear();
+		return;
+	}
+	store.delete(IDBKeyRange.upperBound(PARTICLES_KEY, true));
+	store.delete(IDBKeyRange.lowerBound(PARTICLES_KEY, true));
+})));
 
 const toPickerTypes = (accept) => {
 	const extensions = accept.split(",").map((item) => item.trim()).flatMap((item) => (item === "image/*" ? IMAGE_EXTENSIONS : item.startsWith(".") ? [item] : []));
@@ -97,7 +124,11 @@ export async function pickFilesKeepingAccess(accept, folder) {
 // an error when the file is not there any more; askAccess may show the browser's prompt (only inside a click)
 export async function readSavedFile(assetPath, askAccess) {
 	const source = await useStore("sources", "readonly", (store) => store.get(assetPath));
-	if (!source) throw new Error(`no saved source for ${assetPath}`);
+	if (!source) {
+		const file = await useStore("zip", "readonly", (store) => store.get(FILE_KEY + assetPath));
+		if (file) return file;
+		throw new Error(`no saved source for ${assetPath}`);
+	}
 	const handle = await useStore("handles", "readonly", (store) => store.get(source.handleId));
 	if (!handle) throw new Error(`no saved handle for ${assetPath}`);
 	let state = await handle.queryPermission({ mode: "read" });

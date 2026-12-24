@@ -3,6 +3,7 @@ import { Application, Container, Graphics, Matrix, Sprite, Text, filters } from 
 import { MAX_UI_SCALE, MIN_UI_SCALE, getStyles } from "./styles";
 import { createSkeletonData, createSpine, readSpineFiles } from "./spine";
 import Constructor from "./Constructor";
+import ParticleEditor from "./ParticleEditor";
 
 const markerMatrix = new Matrix();
 const UI_SCALE_KEY = "pixi-spine-viewer.ui-scale";
@@ -47,6 +48,7 @@ function App() {
 		}
 	});
 	const [tab, setTab] = useState("viewer");
+	const sceneActionsRef = useRef({});
 	const [debugMode, setDebugMode] = useState(false);
 	const [animationQueue, setAnimationQueue] = useState([]);
 	const [queueLoop, setQueueLoop] = useState(false);
@@ -1102,6 +1104,7 @@ function App() {
 				<div style={styles.headerTabs}>
 					<button style={styles.headerTab(tab === "viewer")} onClick={() => setTab("viewer")}>Spine Viewer</button>
 					<button style={styles.headerTab(tab === "constructor")} onClick={() => setTab("constructor")}>Scene Constructor</button>
+					<button style={styles.headerTab(tab === "particles")} onClick={() => setTab("particles")}>Particle Editor</button>
 				</div>
 				<div style={styles.headerRight}>
 					<label style={styles.uiScaleLabel} title="Interface size; double-click for 100%">
@@ -1541,7 +1544,15 @@ function App() {
 					</div>
 				</div>
 			</div>
-			<Constructor styles={styles} active={tab === "constructor"} />
+			<Constructor styles={styles} active={tab === "constructor"} actionsRef={sceneActionsRef} />
+			<ParticleEditor
+				styles={styles}
+				active={tab === "particles"}
+				onAddToScene={(emitters, images) => {
+					sceneActionsRef.current.addParticles(emitters, images);
+					setTab("constructor");
+				}}
+			/>
 		</div>
 	);
 }

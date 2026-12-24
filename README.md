@@ -1,6 +1,6 @@
 # Pixi Spine Viewer Tool
 
-Pixi Spine Viewer Tool is a web application for previewing and interacting with Spine animations using Pixi.js and pixi-spine. It has two tabs. The "UI" slider next to the theme switch sets the interface size (70–160%) and is kept in the browser.
+Pixi Spine Viewer Tool is a web application for previewing and interacting with Spine animations using Pixi.js and pixi-spine. It has three tabs. The "UI" slider next to the theme switch sets the interface size (70–160%) and is kept in the browser.
 
 **Spine Viewer** allows you to:
 
@@ -30,7 +30,21 @@ Pixi Spine Viewer Tool is a web application for previewing and interacting with 
 - "Screenshot .png" under the scene saves the whole scene cut to the size of its assets: 1 scene unit is 1 pixel at any zoom, on a transparent background, without the outline and handles. The same button in an element's settings saves that element alone in its own size, without its scale and rotation.
 - Edit position, scale, rotation, alpha and the settings of each element type; change layer order, hide or delete elements.
 - Position and scale are kept per orientation like the game's `{ landscape, portrait }` configs: landscape and desktop share one, the portrait view gets its own once you change it there ("Use landscape" drops it). "Game config" shows the element as a piece of the game's TypeScript config (positions, scale, a bitmap's countup `textStyle` and bitmap-value props, a text style) with a Copy button.
-- Configure emitters with the form or with any `@pixi/particle-emitter` JSON config (configs from the old Pixi Particles Editor are converted).
+- Configure emitters with the same settings panel as in the Particle Editor, or with any `@pixi/particle-emitter` JSON config (configs from the old Pixi Particles Editor are converted).
+
+**Particle Editor** makes effects for `@pixi/particle-emitter` 5:
+
+- An effect is a list of emitters drawn together: add, copy, hide, reorder and delete them.
+- Start from a preset (fire, smoke, fountain, snow, magic stars, sparks, explosion, star burst, the coin rains of base-slot). A preset changes the selected emitter and keeps its own images, so one image can be tried with every effect.
+- Every change is seen at once on the particles that are already flying, also on pause: the emitter is played again up to the same moment with the same random numbers. An effect with an end repeats itself.
+- On the canvas drag the emitter, its direction (big orange point), its spread (small orange point) and the size of the start area (blue point). The wheel zooms to the cursor, dragging empty space pans, "Game screen" shows the 1920 × 1080 frame.
+- Size, alpha, color and speed over life are curves: click to add a point, drag it, double-click or press Delete to remove it; the arrow keys move a focused point.
+- Drag the name of any number left or right to change it (Shift: 10 times faster).
+- Drop images, a sheet (.json + image), an emitter .json or a project .zip anywhere on the tab. Several images are used at random, as an animation or one after another. The first own image keeps the size the built-in one had on the screen. An image a loaded config asks for is found by its name.
+- Undo and redo (Cmd/Ctrl + Z, with Shift), pause (Space), restart, speed 0.1–2×.
+- "Copy for game" gives every emitter as a TypeScript constant in the format the games pass to `upgradeConfig` (`EmitterConfigV1` or `EmitterConfigV2`); what this format can not hold is written in a comment. The JSON section has the current format of the library.
+- "Add to scene" puts the visible emitters into the Scene Constructor. "Export .zip" packs the configs and images; the Scene Constructor can import it too.
+- The project is autosaved in the browser together with its images.
 
 ## Getting Started
 Clone the repository and install dependencies:
