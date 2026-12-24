@@ -44,7 +44,7 @@ Pixi Spine Viewer Tool is a web application for previewing and interacting with 
 - Drop images, a sheet (.json + image), an emitter .json or a project .zip anywhere on the tab. Several images are used at random, as an animation or one after another. The first own image keeps the size the built-in one had on the screen. An image a loaded config asks for is found by its name.
 - Undo and redo (Cmd/Ctrl + Z, with Shift), pause (Space), restart, speed 0.1–2×.
 - "Copy for game" gives every emitter as a TypeScript constant in the format the games pass to `upgradeConfig` (`EmitterConfigV1` or `EmitterConfigV2`); what this format can not hold is written in a comment. The JSON section has the current format of the library.
-- "Add all to scene" puts all emitters with their images into the Scene Constructor, the hidden ones come hidden; "All from Particle Editor" in the Scene Constructor does the same. "Export .zip" packs the configs and images; the Scene Constructor can import it too.
+- "Add all to scene" puts all emitters with their images into the Scene Constructor, the hidden ones come hidden; "All from Particle Editor" in the Scene Constructor does the same. Pressed again, they update the emitters already in the scene: what changed in the editor since the last time comes over, the place, the order and the changes made in the scene stay. "Export .zip" packs the configs and images; the Scene Constructor can import it too.
 - The project is autosaved in the browser together with its images.
 
 ## Getting Started

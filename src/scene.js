@@ -7,6 +7,9 @@ const RUNTIME_KEYS = ["imageUrl", "animations", "skins", "slots", "missing"];
 
 export const serializeElement = (el) => Object.fromEntries(Object.entries(el).filter(([key]) => !RUNTIME_KEYS.includes(key)));
 
+// what changed in the particle editor since the scene took the emitter; the rest may be changed in the scene and stays
+export const getParticleChanges = (taken, item) => Object.fromEntries(["name", "visible", "config"].filter((key) => JSON.stringify(item[key]) !== JSON.stringify(taken[key])).map((key) => [key, item[key]]));
+
 // the user files an element is made from
 export const getElementFiles = (el) => (el.type === "static" ? [el.file] : el.type === "spine" ? el.files : []).filter(Boolean);
 

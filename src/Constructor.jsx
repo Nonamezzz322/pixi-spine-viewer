@@ -9,7 +9,7 @@ import { DEFAULT_PARTICLE, addTextures, createEmitterConfig, setConfigTextures }
 import { COIN_FRAMES } from "./particlePresets";
 import { EMITTER_PRESETS, createPresetConfig, loadCoinFrames } from "./presets";
 import { exportSheet, getFontFiles, installBitmapFont, loadDefaultBitmapFont, readFntGlyphs, readImageGlyphs, readSavedFont, readSheetGlyphs, removeBitmapFont, serializeFont } from "./bitmapFonts";
-import { SCENE_KEY, createSceneZip, downloadFile, findAssetFile, getElementFiles, readSceneZip, serializeElement } from "./scene";
+import { SCENE_KEY, createSceneZip, downloadFile, findAssetFile, getElementFiles, getParticleChanges, readSceneZip, serializeElement } from "./scene";
 import { canKeepFileAccess, clearSavedFiles, getImportedZip, getPickedSource, pickFilesKeepingAccess, readSavedFile, saveImportedZip, saveSceneFiles, saveSource } from "./fileSources";
 import { DEFAULT_MASK_POINTS, findPolygonHandle, getEdgeMiddle, isInsidePolygon } from "./polygon";
 import TextStyleEditor from "./TextStyleEditor";
@@ -1005,7 +1005,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 		setEmitterConfig(id, config);
 	};
 
-	// emitters from the particle editor with their own images by name
+	// emitters from the particle editor with their own images by name; "taken" is the emitter as it was there the last time
 	const addParticles = (emitters, images) => {
 		setErrorMsg(emitters.length === 0 ? "The Particle Editor has no emitters" : "");
 		for (const [name, file] of images) {
@@ -1013,7 +1013,16 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 			registerParticleTexture(name, file);
 			particleFilesRef.current[name] = file.name;
 		}
-		for (const { name, visible, config } of emitters) addEmitter(structuredClone(config), { name, visible });
+		for (const taken of structuredClone(emitters)) {
+			const el = elementsRef.current.find((item) => item.taken?.id === taken.id);
+			const { config, ...changes } = getParticleChanges(el?.taken || {}, taken);
+			if (!el) {
+				addEmitter(config, { ...changes, taken });
+				continue;
+			}
+			if (config) setEmitterConfig(el.id, config);
+			updateElement(el.id, { ...changes, taken });
+		}
 		saveSceneFiles([...images.values()]).catch((err) => setErrorMsg("The images are not kept for a reload: " + err.message));
 	};
 	actionsRef.current = { addParticles };
@@ -1683,7 +1692,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 						<button style={styles.addButton} onClick={() => addEmitter()}>Emitter</button>
 						<button style={styles.addButton} onClick={() => addFader()} title="A black curtain that fades in and out, like the game's fader">Fader</button>
 						<button style={styles.addButton} onClick={() => addMask()} title="A polygon that clips the elements you choose">Mask</button>
-						<button style={{ ...styles.addButton, gridColumn: "1 / -1" }} onClick={onAddAllParticles} title="Adds every emitter of the Particle Editor tab with its images; the hidden ones come hidden">All from Particle Editor</button>
+						<button style={{ ...styles.addButton, gridColumn: "1 / -1" }} onClick={onAddAllParticles} title="Adds every emitter of the Particle Editor tab with its images and updates the ones already here; their place, order and changes made in the scene stay">All from Particle Editor</button>
 					</div>
 					<h3 style={styles.sectionHeader}>Emitter presets</h3>
 					<div style={styles.addButtons}>

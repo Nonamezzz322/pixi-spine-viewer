@@ -288,7 +288,8 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 			if (file) await loadImage(name, file);
 		}
 		if (found.some((item) => usesCoins(item.config))) await loadCoinFrames();
-		const list = found.map(({ name, visible = true, config }) => ({ id: crypto.randomUUID(), name, visible, config: checkConfig(config) }));
+		// the scene finds its emitters by the id; a scene zip has only its own numbers
+		const list = found.map(({ id, name, visible = true, config }) => ({ id: typeof id === "string" ? id : crypto.randomUUID(), name, visible, config: checkConfig(config) }));
 		for (const player of playersRef.current.values()) player.config = null;
 		const next = { emitters: list, selectedId: list[0]?.id ?? null, motion: { ...DEFAULT_MOTION, ...(scene.motion?.type in MOTIONS ? scene.motion : {}) } };
 		if (isNewStep) changeProject(next, true);
@@ -649,7 +650,7 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 				<h3 style={styles.sectionHeader}>Effect</h3>
 				<div style={styles.addButtons}>
 					<button style={styles.addButton} disabled={emitters.length === 0} onClick={copyGameConfig} title="Every emitter in the format the games keep (EmitterConfigV1 / V2)">{copied ? "Copied ✓" : "Copy for game"}</button>
-					<button style={styles.addButton} disabled={emitters.length === 0} onClick={addAllToScene} title="Puts all emitters into the Scene Constructor; the hidden ones come hidden">Add all to scene</button>
+					<button style={styles.addButton} disabled={emitters.length === 0} onClick={addAllToScene} title="Puts all emitters into the Scene Constructor and updates the ones already there">Add all to scene</button>
 					<button style={styles.addButton} onClick={exportZip} title="Configs and images; the Scene Constructor can import this zip too">Export .zip</button>
 					<button style={styles.addButton} onClick={() => pickFiles(".zip,.json,image/*", openFiles)} title="A project .zip, an emitter .json (also from the old editor), images or a sheet (.json + image)">Open files…</button>
 				</div>

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createSceneZip, findAssetFile, getElementFiles, readSceneZip, serializeElement } from "./scene.js";
+import { createSceneZip, findAssetFile, getElementFiles, getParticleChanges, readSceneZip, serializeElement } from "./scene.js";
 
 test("a scene goes through a zip and comes back with its files", async () => {
 	const scene = { version: 1, elements: [{ id: 1, type: "static", file: "img/a.png" }] };
@@ -19,6 +19,13 @@ test("readSceneZip needs scene.json", async () => {
 	await assert.doesNotReject(readSceneZip(new File([zip], "ok.zip")));
 	const { zipSync } = await import("fflate");
 	await assert.rejects(readSceneZip(new File([zipSync({ "a.txt": new Uint8Array([1]) })], "bad.zip")), /scene.json/);
+});
+
+test("an emitter in the scene gets only what changed in the particle editor", () => {
+	const taken = { id: "a", name: "Fire", visible: true, config: { frequency: 0.1 } };
+	assert.deepEqual(getParticleChanges(taken, structuredClone(taken)), {});
+	assert.deepEqual(getParticleChanges(taken, { ...taken, visible: false, config: { frequency: 0.2 } }), { visible: false, config: { frequency: 0.2 } });
+	assert.deepEqual(getParticleChanges({}, taken), { name: "Fire", visible: true, config: { frequency: 0.1 } });
 });
 
 test("findAssetFile finds a saved path in picked files", () => {
