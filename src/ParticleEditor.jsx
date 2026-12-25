@@ -6,6 +6,7 @@ import { PreviewEmitter } from "./PreviewEmitter";
 import { loadFileImage } from "./bitmapFonts";
 import { getParticleZip, saveParticleZip } from "./fileSources";
 import { TRAIL_NOTE, getEmitterConfig } from "./gameConfig";
+import { GAME_GROUP } from "./gamePresets";
 import { DEFAULT_MOTION, MOTIONS, getMotionPlace, hasWay } from "./motion";
 import { BUILT_IN_IMAGES, getBuiltInFile, getEmitterTexture, readSheetImages, sortByName } from "./particleImages";
 import { COIN_FRAMES, PRESET_GROUPS } from "./particlePresets";
@@ -13,7 +14,7 @@ import {
 	DEFAULT_PARTICLE, addTextures, createEmitterConfig, getDirection, getEndTime, getHandles, getMove, getShape, getShapeData, getTextureNames, moveHandle, multiplySize, parseConfig,
 	setConfigTextures, setTextures
 } from "./particles";
-import { EMITTER_PRESETS, loadCoinFrames } from "./presets";
+import { loadCoinFrames } from "./presets";
 import { createSceneZip, downloadFile, findAssetFile, readSceneZip } from "./scene";
 import { getWheelChange } from "./view";
 
@@ -29,7 +30,7 @@ const MAX_UNDO = 100;
 const REPEAT_PAUSE = 0.4;
 // the landscape design size of the games
 const GAME_SCREEN = { width: 1920, height: 1080 };
-const GROUPS = [...PRESET_GROUPS, { name: "Coin rain of base-slot", presets: EMITTER_PRESETS.map((preset) => ({ ...preset, images: COIN_FRAMES })) }];
+const GROUPS = [...PRESET_GROUPS, GAME_GROUP];
 const PRESETS = GROUPS.flatMap((group) => group.presets);
 // enough mouse places for the longest trail
 const MAX_MOUSE_POINTS = 2000;
@@ -688,13 +689,13 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 				<h3 style={styles.sectionHeader}>Presets</h3>
 				<div style={{ ...styles.fieldRow, opacity: 0.7 }}>{selected ? "Changes the selected emitter; own images stay" : "Adds an emitter"}</div>
 				<div style={styles.bonesList}>
-					{GROUPS.map((group) => (
-						<React.Fragment key={group.name}>
-							<div style={{ ...styles.trackLabel, margin: "4px 0" }}>{group.name}</div>
-							<div style={styles.addButtons}>
-								{group.presets.map((preset) => <button key={preset.name} style={styles.addButton} onClick={() => usePreset(preset)}>{preset.name}</button>)}
+					{GROUPS.map((group, i) => (
+						<details key={group.name} open={i === 0} style={styles.trackItem}>
+							<summary style={styles.foldHeader}>{group.name}</summary>
+							<div style={{ ...styles.addButtons, marginBottom: 0 }}>
+								{group.presets.map((preset) => <button key={preset.name} style={styles.addButton} title={preset.note} onClick={() => usePreset(preset)}>{preset.name}</button>)}
 							</div>
-						</React.Fragment>
+						</details>
 					))}
 				</div>
 			</div>

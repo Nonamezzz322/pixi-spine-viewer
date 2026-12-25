@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { Texture, utils } from "pixi.js";
 import { readSheet } from "./bitmapFonts";
-import { CONFETTI_IMAGES } from "./particlePresets";
+import { CONFETTI_IMAGES, GEM_IMAGES, LEAF_IMAGES } from "./particlePresets";
 import { DEFAULT_PARTICLE } from "./particles";
 
 const SIZE = 32;
@@ -98,6 +98,100 @@ const drawPaper = (color) => (ctx) => {
 	ctx.fillRect(4, 8, 24, 16);
 };
 
+const drawPlus = (ctx) => {
+	ctx.fillRect(12, 4, 8, 24);
+	ctx.fillRect(4, 12, 24, 8);
+};
+
+const drawLeaf = (color) => (ctx, size) => {
+	const middle = size / 2;
+	ctx.fillStyle = color;
+	ctx.beginPath();
+	ctx.moveTo(size * 0.2, middle);
+	ctx.quadraticCurveTo(size * 0.5, -size * 0.12, size - 1, middle);
+	ctx.quadraticCurveTo(size * 0.5, size * 1.12, size * 0.2, middle);
+	ctx.fill();
+	ctx.fillRect(1, middle - 1, size * 0.25, 2);
+	// the line in the middle
+	ctx.globalCompositeOperation = "destination-out";
+	ctx.fillStyle = "rgba(0,0,0,0.35)";
+	ctx.fillRect(size * 0.25, middle - 0.75, size * 0.6, 1.5);
+};
+
+const drawSnowflake = (ctx, size) => {
+	const middle = size / 2;
+	ctx.strokeStyle = "#ffffff";
+	ctx.lineWidth = size * 0.06;
+	ctx.lineCap = "round";
+	ctx.translate(middle, middle);
+	ctx.beginPath();
+	for (let i = 0; i < 6; i++) {
+		ctx.rotate(Math.PI / 3);
+		ctx.moveTo(0, 0);
+		ctx.lineTo(middle * 0.9, 0);
+		for (const side of [-1, 1]) {
+			ctx.moveTo(middle * 0.5, 0);
+			ctx.lineTo(middle * 0.75, side * middle * 0.25);
+		}
+	}
+	ctx.stroke();
+};
+
+// four hearts with their tips in the middle
+const drawClover = (ctx, size) => {
+	ctx.translate(size / 2, size / 2);
+	for (let i = 0; i < 4; i++) {
+		ctx.save();
+		ctx.rotate((i * Math.PI) / 2 + Math.PI / 4);
+		ctx.scale(0.72, 0.9);
+		ctx.translate(-SIZE / 2, -SIZE + 1);
+		drawHeart(ctx);
+		ctx.restore();
+	}
+	ctx.fillRect(-1.5, 0, 3, size / 2 - 1);
+	// a line in the middle of every leaf
+	ctx.globalCompositeOperation = "destination-out";
+	ctx.fillStyle = "rgba(0,0,0,0.35)";
+	ctx.rotate(Math.PI / 4);
+	ctx.fillRect(-1, -20, 2, 40);
+	ctx.fillRect(-20, -1, 40, 2);
+};
+
+const drawBolt = (ctx, width, height) => {
+	const middle = height / 2;
+	ctx.strokeStyle = "#ffffff";
+	ctx.shadowColor = "#ffffff";
+	ctx.shadowBlur = 6;
+	ctx.lineWidth = 2.5;
+	ctx.lineJoin = "round";
+	ctx.beginPath();
+	[0, -7, 5, -3, 9, -6, 2, 0].forEach((y, i, all) => ctx.lineTo(6 + (i / (all.length - 1)) * (width - 12), middle + y));
+	ctx.stroke();
+};
+
+// every side of the stone: how much lighter it is than the color, then its corners
+const GEM_SIDES = [
+	[5, [45, 34], [12, 66], [50, 66]],
+	[18, [45, 34], [80, 34], [50, 66]],
+	[28, [80, 34], [50, 66], [110, 66]],
+	[12, [80, 34], [115, 34], [110, 66]],
+	[-5, [115, 34], [148, 66], [110, 66]],
+	[0, [12, 66], [50, 66], [80, 146]],
+	[10, [50, 66], [110, 66], [80, 146]],
+	[-14, [110, 66], [148, 66], [80, 146]]
+];
+const drawGem = ([hue, saturation, light]) => (ctx) => {
+	ctx.lineJoin = "round";
+	for (const [lighter, ...corners] of GEM_SIDES) {
+		ctx.fillStyle = ctx.strokeStyle = `hsl(${hue}, ${saturation}%, ${light + lighter}%)`;
+		ctx.beginPath();
+		for (const [x, y] of corners) ctx.lineTo(x, y);
+		ctx.closePath();
+		ctx.fill();
+		ctx.stroke();
+	}
+};
+
 const createImage = (draw, width = SIZE, height = width) => {
 	const canvas = document.createElement("canvas");
 	canvas.width = width;
@@ -109,6 +203,9 @@ const createImage = (draw, width = SIZE, height = width) => {
 };
 
 const CONFETTI_COLORS = ["#ff4d5e", "#ffc53d", "#3ddc84", "#3da5ff", "#b26bff"];
+const LEAF_COLORS = ["#e2502a", "#f09a2a", "#f2c83a"];
+// hue, saturation and lightness, in the order of GEM_IMAGES
+const GEM_COLORS = [[205, 35, 70], [215, 90, 50], [140, 75, 38], [352, 85, 46]];
 
 // images every emitter can use, registered by name so configs stay short and readable; white ones take any color
 const IMAGES = {
@@ -121,7 +218,15 @@ const IMAGES = {
 	bubble: createImage(drawBubble, 64),
 	petal: createImage(drawPetal),
 	heart: createImage(drawHeart),
-	...Object.fromEntries(CONFETTI_IMAGES.map((name, i) => [name, createImage(drawPaper(CONFETTI_COLORS[i]))]))
+	plus: createImage(drawPlus),
+	leaf: createImage(drawLeaf("#ffffff"), 48),
+	snowflake: createImage(drawSnowflake, 64),
+	clover: createImage(drawClover, 64),
+	bolt: createImage(drawBolt, 128, 32),
+	...Object.fromEntries(CONFETTI_IMAGES.map((name, i) => [name, createImage(drawPaper(CONFETTI_COLORS[i]))])),
+	...Object.fromEntries(LEAF_IMAGES.map((name, i) => [name, createImage(drawLeaf(LEAF_COLORS[i]), 48)])),
+	// the size of the gems in the games
+	...Object.fromEntries(GEM_IMAGES.map((name, i) => [name, createImage(drawGem(GEM_COLORS[i]), 160)]))
 };
 for (const [name, canvas] of Object.entries(IMAGES)) Texture.addToCache(Texture.from(canvas), name);
 

@@ -5,6 +5,7 @@ import { Container } from "@pixi/display";
 import { Texture } from "@pixi/core";
 import { PreviewEmitter } from "./PreviewEmitter.js";
 import { getMotionPlace } from "./motion.js";
+import { GAME_GROUP } from "./gamePresets.js";
 import { PRESET_GROUPS } from "./particlePresets.js";
 import { getEmitterConfig } from "./gameConfig.js";
 import {
@@ -19,7 +20,7 @@ const sortBehaviors = (config) => ({ ...config, behaviors: config.behaviors.toSo
 const play = (config, time, seed = 1) => new PreviewEmitter(new Container(), setConfigTextures(config, () => Texture.EMPTY), time, seed);
 const getParticles = (emitter) => emitter._parent.children.map(({ x, y, alpha, scale }) => [x, y, alpha, scale.x].map((value) => Math.round(value * 100) / 100));
 
-const PRESETS = PRESET_GROUPS.flatMap((group) => group.presets);
+const PRESETS = [...PRESET_GROUPS, GAME_GROUP].flatMap((group) => group.presets);
 
 test("every preset survives the way to the games' format and back", () => {
 	for (const { name, images, config } of PRESETS) {
