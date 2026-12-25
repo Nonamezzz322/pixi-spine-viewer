@@ -40,7 +40,13 @@ test("a bitmap gives positions, scale, its countup text style and bitmap-value p
 	].join("\n"));
 });
 
-test("without its own portrait place the landscape one is used for both", () => {
+test("desktop is written only when landscape has its own place", () => {
+	const config = getElementConfig({ ...bitmap, landscape: { x: 0, y: 25, scale: 0.8 } });
+	assert.match(config, /^\/\/ Bitmap 1\ndesktop: \{ position: \{ x: 0, y: 35 \}, scale: 0.83 \},\npositions: \{ landscape: \{ x: 0, y: 25 \}, portrait: \{ x: 0, y: 85 \} \},\nscale: \{ landscape: \{ x: 0.8, y: 0.8 \}/);
+	assert.doesNotMatch(getElementConfig({ ...bitmap, landscape: { visible: false } }), /desktop/);
+});
+
+test("without their own places both phone layouts use the desktop one", () => {
 	const config = getElementConfig({ name: "Image 1", type: "static", x: 10, y: -20, scale: 1 });
 	assert.match(config, /positions: \{ landscape: \{ x: 10, y: -20 \}, portrait: \{ x: 10, y: -20 \} \}/);
 });

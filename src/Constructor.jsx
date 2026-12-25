@@ -18,7 +18,8 @@ import { textFontsReady } from "./fonts";
 import { createBitmapCountup, easeCountup, formatBitmapValue, toNumberText } from "./countup";
 import { getElementConfig } from "./gameConfig";
 import { DEFAULT_MOTION, MOTIONS, getMotionPlace, hasWay } from "./motion";
-import { DESIGN_SIZES, getGameScale, getPhoneFrame, getWheelChange } from "./view";
+import { dropPlaces, getInLayout, getOwnParts, toLayoutChanges } from "./layout";
+import { DESIGN_SIZES, getGameScale, getLayout, getPageFrame, getPhoneFrame, getWheelChange } from "./view";
 
 const TYPE_LABELS = { static: "Image", spine: "Spine", bitmap: "Bitmap", text: "Text", emitter: "Emitter", fader: "Fader", mask: "Mask" };
 // screen pixels around a mask point or edge middle that grab it
@@ -33,11 +34,13 @@ const UI_KEY = "pixi-spine-viewer.constructor-ui";
 
 const PHONE_MARGIN = 48;
 const PHONE_BEZEL = 10;
+const MIN_PAGE = 100;
 
 const ICON_SHAPES = {
 	desktop: <><rect x="3" y="4" width="18" height="12" rx="1.5" /><path d="M9 20h6M12 16v4" /></>,
 	landscape: <><rect x="2" y="7" width="20" height="10" rx="2.5" /><path d="M5 10.5v3" /></>,
 	portrait: <><rect x="7" y="2" width="10" height="20" rx="2.5" /><path d="M10.5 5h3" /></>,
+	free: <><path d="M10 4H4v6M14 20h6v-6M4 4l6.5 6.5M20 20l-6.5-6.5" /></>,
 	leftPanel: <><rect x="3" y="4" width="18" height="16" rx="1.5" /><path d="M9 4v16" /></>,
 	rightPanel: <><rect x="3" y="4" width="18" height="16" rx="1.5" /><path d="M15 4v16" /></>
 };
@@ -75,7 +78,7 @@ const PhoneBars = ({ phone, style }) => {
 	);
 };
 
-const VIEWPORTS = [["desktop", "Desktop"], ["landscape", "iPhone 16 Pro landscape"], ["portrait", "iPhone 16 Pro portrait"]];
+const VIEWPORTS = [["desktop", "Desktop"], ["landscape", "iPhone 16 Pro landscape"], ["portrait", "iPhone 16 Pro portrait"], ["free", "Phone page of any size"]];
 
 const slotMatrix = new Matrix();
 const FLIP_Y = new Matrix(1, 0, 0, -1, 0, 0);
@@ -142,7 +145,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 	const [zoom, setZoom] = useState(1);
 	// viewport and panels are a per-browser preference
 	const [ui, setUi] = useState(() => {
-		const defaults = { viewport: "desktop", leftPanel: true, rightPanel: true };
+		const defaults = { viewport: "desktop", page: { width: 360, height: 640 }, leftPanel: true, rightPanel: true };
 		try {
 			return { ...defaults, ...JSON.parse(localStorage.getItem(UI_KEY) || "{}") };
 		} catch {
@@ -183,7 +186,9 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 	const selectedIdRef = useRef(null);
 	const nextIdRef = useRef(1);
 	const zoomRef = useRef(1);
-	const viewportRef = useRef(ui.viewport);
+	const layout = getLayout(ui.viewport, ui.page);
+	const layoutRef = useRef(layout);
+	const lastLayoutRef = useRef(layout);
 	const dropZoneRef = useRef(null);
 	const panRef = useRef({ x: 0, y: 0 });
 	const dragRef = useRef(null);
@@ -193,16 +198,15 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 	const selected = elements.find((el) => el.id === selectedId);
 	bitmapFontsRef.current = bitmapFonts;
 
-	viewportRef.current = ui.viewport;
+	layoutRef.current = layout;
 
-	// like the game's { landscape, portrait } configs: the portrait view has its own x, y and scale once one is changed there;
-	// landscape and desktop use the element's main ones
-	const getPlace = (el) => (viewportRef.current === "portrait" && el.portrait ? el.portrait : el);
+	// the element with the values of the layout on the screen
+	const getShown = (el) => getInLayout(el, layoutRef.current);
 
 	const placeRoot = () => {
 		const app = appRef.current;
 		// zoom 100% is the size the game shows
-		const gameScale = getGameScale(viewportRef.current, app.screen);
+		const gameScale = getGameScale(layoutRef.current, app.screen);
 		rootRef.current.position.set(app.screen.width / 2 + panRef.current.x, app.screen.height / 2 + panRef.current.y);
 		rootRef.current.scale.set(gameScale * zoomRef.current);
 	};
@@ -313,7 +317,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 					obj.text = progress < 1 ? run.format(run.target * easeCountup(progress)) : run.finalText;
 					// the game fits the bitmap again on every value it sets
 					const el = elementsRef.current.find((item) => item.id === Number(id));
-					if (el) fitBitmap(obj, el, getPlace(el).scale);
+					if (el) fitBitmap(obj, el, getShown(el).scale);
 				}
 				if (!obj || progress === 1) delete incrementsRef.current[id];
 			}
@@ -340,6 +344,8 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 			if (!appRef.current || width === 0 || height === 0) return;
 			appRef.current.renderer.resize(width, height);
 			placeRoot();
+			// a resize clears the canvas, so without this it blinks while the page is dragged
+			appRef.current.render();
 		});
 		observer.observe(pixiContainerRef.current);
 		return () => observer.disconnect();
@@ -355,8 +361,9 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 		if (!appRef.current) return;
 		// a zoom left from the other view would show the scene in a size the game never has
 		resetView();
-		for (const el of elementsRef.current) syncObject(el, el);
-	}, [ui.viewport]);
+		for (const el of elementsRef.current) syncObject(el, el, lastLayoutRef.current);
+		lastLayoutRef.current = layout;
+	}, [ui.viewport, layout]);
 
 	useEffect(() => {
 		// texts made before the font was ready were drawn with a fallback font
@@ -386,11 +393,12 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 		setSelectedId(id);
 	};
 
-	const syncObject = (el, prev) => {
+	const syncObject = (next, before, beforeLayout = layoutRef.current) => {
+		const el = getShown(next);
+		const prev = before && getInLayout(before, beforeLayout);
 		const obj = objectsRef.current[el.id];
-		const place = getPlace(el);
-		obj.position.set(place.x, place.y);
-		obj.scale.set(place.scale);
+		obj.position.set(el.x, el.y);
+		obj.scale.set(el.scale);
 		obj.angle = el.rotation;
 		obj.alpha = el.alpha;
 		obj.visible = el.visible;
@@ -409,7 +417,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 			obj.align = el.align;
 			obj.letterSpacing = el.letterSpacing;
 			obj.maxWidth = el.maxWidth;
-			fitBitmap(obj, el, place.scale);
+			fitBitmap(obj, el, el.scale);
 		} else if (el.type === "fader") {
 			applyFader(el);
 		} else if (el.type === "mask") {
@@ -422,8 +430,8 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 			}
 			// every track plays at the same time; only a changed track restarts
 			el.tracks.forEach((track, i) => {
-				const before = prev?.tracks[i];
-				if (!before || before.animation !== track.animation || before.loop !== track.loop) {
+				const old = prev?.tracks[i];
+				if (!old || old.animation !== track.animation || old.loop !== track.loop) {
 					if (track.animation) obj.state.setAnimation(i, track.animation, track.loop);
 					else obj.state.setEmptyAnimation(i, 0);
 				}
@@ -435,18 +443,13 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 
 	const updateElement = (id, changes) => {
 		const prev = elementsRef.current.find((el) => el.id === id);
-		const next = { ...prev, ...toPlaceChanges(prev, changes) };
+		const next = { ...prev, ...changes };
 		syncObject(next, prev);
 		changeElements(elementsRef.current.map((el) => (el.id === id ? next : el)));
 	};
 
-	// in the portrait view x, y and scale go to the element's portrait place; changes that set "portrait" themselves stay as they are
-	const toPlaceChanges = (el, changes) => {
-		if (viewportRef.current !== "portrait" || el.attach || "portrait" in changes || !["x", "y", "scale"].some((key) => key in changes)) return changes;
-		const { x, y, scale } = getPlace(el);
-		const { x: newX = x, y: newY = y, scale: newScale = scale, ...rest } = changes;
-		return { ...rest, portrait: { x: newX, y: newY, scale: newScale } };
-	};
+	// what the user changes by hand: the place, visibility, skin and animations go to the layout on the screen
+	const updateShown = (id, changes) => updateElement(id, toLayoutChanges(elementsRef.current.find((el) => el.id === id), layoutRef.current, changes));
 
 	const addElement = (type, obj, props) => {
 		const id = nextIdRef.current++;
@@ -479,7 +482,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 		const spine = objectsRef.current[spineId];
 		for (const [slotName, holder] of Object.entries(slotHoldersRef.current[spineId] || {})) {
 			const slot = spine.skeleton.findSlot(slotName);
-			const users = elementsRef.current.filter((el) => el.visible && el.attach?.spineId === spineId && el.attach.slot === slotName);
+			const users = elementsRef.current.filter((el) => el.attach?.spineId === spineId && el.attach.slot === slotName && getShown(el).visible);
 			if (!slot || users.length === 0) continue;
 			const container = spine.slotContainers[slot.data.index];
 			// pixi-spine adds new attachment sprites on top, so keep the holder last
@@ -499,13 +502,13 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 
 	const setElementSlot = (id, attach) => {
 		const el = elementsRef.current.find((item) => item.id === id);
-		// the slot moves with its spine's own place, so an element in a slot has one place for every view
+		// the slot moves with its spine's own place, so an element in a slot has one place for every layout
 		const changes = { attach };
-		if (attach && !el.attach) Object.assign(changes, { x: 0, y: 0, portrait: null });
+		if (attach && !el.attach) Object.assign(changes, { x: 0, y: 0, ...dropPlaces(el) });
 		if (!attach && el.attach) {
 			// leaving a slot keeps the element where it is on screen
 			const p = rootRef.current.toLocal(objectsRef.current[id].getGlobalPosition());
-			Object.assign(changes, { x: Math.round(p.x), y: Math.round(p.y), portrait: null });
+			Object.assign(changes, { x: Math.round(p.x), y: Math.round(p.y), ...dropPlaces(el) });
 		}
 		updateElement(id, changes);
 		placeObjects();
@@ -569,7 +572,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 				selectElement(hit.id);
 				// moved in its parent's space: a rotated, scaled bone when the element sits in a slot
 				const start = objectsRef.current[hit.id].parent.toLocal(new Point(x, y));
-				dragRef.current = { id: hit.id, start, startX: e.clientX, startY: e.clientY, origX: getPlace(hit).x, origY: getPlace(hit).y };
+				dragRef.current = { id: hit.id, start, startX: e.clientX, startY: e.clientY, origX: getShown(hit).x, origY: getShown(hit).y };
 			} else {
 				dragRef.current = { pan: true, startX: e.clientX, startY: e.clientY, origX: panRef.current.x, origY: panRef.current.y };
 			}
@@ -597,7 +600,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 				if (!obj) return;
 				const rect = view.getBoundingClientRect();
 				const now = obj.parent.toLocal(new Point(e.clientX - rect.left, e.clientY - rect.top));
-				updateElement(drag.id, { x: Math.round(drag.origX + now.x - drag.start.x), y: Math.round(drag.origY + now.y - drag.start.y) });
+				updateShown(drag.id, { x: Math.round(drag.origX + now.x - drag.start.x), y: Math.round(drag.origY + now.y - drag.start.y) });
 			}
 		};
 		const onPointerUp = () => {
@@ -717,8 +720,9 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 			const spine = createSpine(loaded.skeletonData);
 			const animations = loaded.skeletonData.animations.map((anim) => anim.name);
 			const skins = loaded.skeletonData.skins.map((skin) => skin.name);
-			const tracks = (props.tracks || [{ animation: animations[0] || "", loop: true, alpha: 1 }])
-				.map((track) => (!track.animation || animations.includes(track.animation) ? track : { ...track, animation: "" }));
+			const checkTracks = (tracks) => tracks.map((track) => (!track.animation || animations.includes(track.animation) ? track : { ...track, animation: "" }));
+			const checkSkin = (skin) => (skins.includes(skin) ? skin : skins[0] || "");
+			const checkLayout = (own) => own && { ...own, ...(own.tracks && { tracks: checkTracks(own.tracks) }), ...(own.skin && { skin: checkSkin(own.skin) }) };
 			const id = addElement("spine", spine, {
 				name: getBaseName(spineFiles.jsonFileName),
 				speed: 1,
@@ -726,8 +730,10 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 				animations,
 				skins,
 				slots: loaded.skeletonData.slots.map((slot) => slot.name),
-				tracks,
-				skin: skins.includes(props.skin) ? props.skin : skins[0] || "",
+				tracks: checkTracks(props.tracks || [{ animation: animations[0] || "", loop: true, alpha: 1 }]),
+				skin: checkSkin(props.skin),
+				landscape: checkLayout(props.landscape),
+				portrait: checkLayout(props.portrait),
 				files: files.map((file) => file.name)
 			});
 			spineFilesRef.current[id] = { pageTextures, fileURLs };
@@ -909,6 +915,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 	const applyFader = (el) => {
 		const obj = objectsRef.current[el.id];
 		const level = faderLevelsRef.current[el.id] ?? 0;
+		const { visible } = getShown(el);
 		const target = el.target ? objectsRef.current[el.target] : null;
 		const current = faderTargetsRef.current[el.id];
 		if (current && current.obj !== target) {
@@ -924,12 +931,12 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 			// the same as a black overlay of that alpha, but only on the element's own pixels
 			const { filter } = faderTargetsRef.current[el.id];
 			filter.brightness(1 - el.faderAlpha * level, false);
-			filter.enabled = el.visible && level > 0;
+			filter.enabled = visible && level > 0;
 			obj.visible = false;
 		} else {
 			obj.alpha = level;
 			obj.children[0].alpha = el.faderAlpha;
-			obj.visible = el.visible && level > 0;
+			obj.visible = visible && level > 0;
 		}
 	};
 
@@ -958,7 +965,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 	const applyMask = (el) => {
 		const container = objectsRef.current[el.id];
 		const graphicsByTarget = (maskGraphicsRef.current[el.id] ||= new Map());
-		const wanted = new Set(el.visible ? el.targets.filter((id) => objectsRef.current[id]) : []);
+		const wanted = new Set(getShown(el).visible ? el.targets.filter((id) => objectsRef.current[id]) : []);
 		for (const [targetId, graphics] of graphicsByTarget) {
 			if (wanted.has(targetId)) continue;
 			const target = objectsRef.current[targetId];
@@ -1532,8 +1539,10 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 		return renderElementProperties(el);
 	};
 
-	const renderElementProperties = (el) => {
-		const update = (changes) => updateElement(el.id, changes);
+	const renderElementProperties = (savedEl) => {
+		const el = getShown(savedEl);
+		const ownParts = getOwnParts(savedEl, layout);
+		const update = (changes) => updateShown(el.id, changes);
 		const updateStyle = (changes) => update({ style: { ...el.style, ...changes } });
 		const number = (value, onChange, step) => <NumberInput value={value} onChange={onChange} step={step} style={styles.fieldInput} />;
 		const select = (value, options, onChange) => (
@@ -1541,23 +1550,23 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 				{options.map((option) => <option key={option} value={option}>{option}</option>)}
 			</select>
 		);
-		const place = getPlace(el);
-		const config = el.type === "fader" || el.type === "mask" ? null : getElementConfig(el);
+		const config = el.type === "fader" || el.type === "mask" ? null : getElementConfig(savedEl);
 		return (
 			<>
 				<h3 style={styles.sectionHeader}>{TYPE_LABELS[el.type]}</h3>
 				<Field label="Name" styles={styles}><input style={styles.fieldInput} value={el.name} onChange={(e) => update({ name: e.target.value })} /></Field>
 				<div style={{ ...styles.fieldRow, opacity: 0.7 }}>
 					<span style={{ flex: 1 }}>
-						{el.attach ? "Place in the slot (every view)" : ui.viewport !== "portrait" ? "Place: landscape and desktop" : el.portrait ? "Place: portrait (own)" : "Place: portrait (same as landscape until changed)"}
+						Layout: {layout}{layout !== "desktop" && (ownParts.length > 0 ? ` (own ${ownParts.join(", ")})` : " (same as desktop until changed)")}
+						{el.attach && ", the place in the slot is one for every layout"}
 					</span>
-					{!el.attach && ui.viewport === "portrait" && el.portrait && (
-						<button style={styles.queueClearButton} onClick={() => update({ portrait: null })} title="Drop the portrait place and use the landscape one">Use landscape</button>
+					{ownParts.length > 0 && (
+						<button style={styles.queueClearButton} onClick={() => updateElement(el.id, { [layout]: null })} title={`Drop what only the ${layout} layout has and use the desktop values`}>Use desktop</button>
 					)}
 				</div>
-				<Field label="X" styles={styles}>{number(place.x, (x) => update({ x }))}</Field>
-				<Field label="Y" styles={styles}>{number(place.y, (y) => update({ y }))}</Field>
-				<Field label="Scale" styles={styles}>{number(place.scale, (scale) => update({ scale }), 0.05)}</Field>
+				<Field label="X" styles={styles}>{number(el.x, (x) => update({ x }))}</Field>
+				<Field label="Y" styles={styles}>{number(el.y, (y) => update({ y }))}</Field>
+				<Field label="Scale" styles={styles}>{number(el.scale, (scale) => update({ scale }), 0.05)}</Field>
 				<Field label="Rotation, °" styles={styles}>{number(el.rotation, (rotation) => update({ rotation }), 5)}</Field>
 				{/* a mask is never drawn, so its alpha would change nothing */}
 				{el.type !== "mask" && (
@@ -1676,7 +1685,21 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 		);
 	};
 
-	const phone = ui.viewport === "desktop" ? null : getPhoneFrame(ui.viewport, area, PHONE_MARGIN * styles.uiScale);
+	const margin = PHONE_MARGIN * styles.uiScale;
+	const phone = ui.viewport === "landscape" || ui.viewport === "portrait" ? getPhoneFrame(ui.viewport, area, margin) : null;
+	const freePage = ui.viewport === "free" ? getPageFrame(ui.page, area, margin) : null;
+	const page = phone?.page || freePage;
+	const design = `game design ${DESIGN_SIZES[layout].x} × ${DESIGN_SIZES[layout].y}`;
+
+	const changePage = (changes) => changeUi({ page: { ...ui.page, ...changes } });
+
+	// the page stays in the middle, so its size is twice the way from there to the mouse
+	const dragPage = (e) => {
+		if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+		const { left, top, width, height } = dropZoneRef.current.getBoundingClientRect();
+		const getSize = (way, max) => Math.round(Math.max(MIN_PAGE, Math.min(max - margin * 2, way * 2)));
+		changePage({ width: getSize(e.clientX - left - width / 2, area.width), height: getSize(e.clientY - top - height / 2, area.height) });
+	};
 
 	return (
 		<div style={{ ...styles.mainContent, display: active ? "flex" : "none" }}>
@@ -1729,7 +1752,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 					</div>
 					<h3 style={styles.sectionHeader}>Layers</h3>
 					<div style={styles.bonesList}>
-						{[...elements].reverse().map((el) => (
+						{[...elements].reverse().map(getShown).map((el) => (
 							<div
 								key={el.id}
 								style={{
@@ -1744,7 +1767,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 									{el.attach && <span style={{ opacity: 0.6 }}> ↳ {el.attach.slot}</span>}
 									{el.missing && <span style={{ color: "#f44336" }}> (missing files)</span>}
 								</span>
-								<button style={styles.queueClearButton} onClick={(e) => { e.stopPropagation(); updateElement(el.id, { visible: !el.visible }); }}>{el.visible ? "Hide" : "Show"}</button>
+								<button style={styles.queueClearButton} onClick={(e) => { e.stopPropagation(); updateShown(el.id, { visible: !el.visible }); }} title={layout === "desktop" ? undefined : `Only in the ${layout} layout`}>{el.visible ? "Hide" : "Show"}</button>
 								<button style={styles.queueClearButton} onClick={(e) => { e.stopPropagation(); moveElement(el.id, 1); }} title="Move forward">▲</button>
 								<button style={styles.queueClearButton} onClick={(e) => { e.stopPropagation(); moveElement(el.id, -1); }} title="Move back">▼</button>
 								<button style={styles.queueRemoveButton} onClick={(e) => { e.stopPropagation(); deleteElement(el.id); }} title="Delete">×</button>
@@ -1770,14 +1793,32 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 							<PhoneBars phone={phone} style={styles.phoneBars} />
 							{/* above the phone: below it the zoom controls would cover it */}
 							<div style={{ ...styles.phoneCaption, top: phone.top - PHONE_BEZEL - 22 * styles.uiScale }}>
-								iPhone 16 Pro · page in Safari {phone.pageWidth} × {phone.pageHeight} pt · game design {DESIGN_SIZES[ui.viewport].x} × {DESIGN_SIZES[ui.viewport].y}
+								iPhone 16 Pro · page in Safari {phone.pageWidth} × {phone.pageHeight} pt · {design}
 							</div>
+						</>
+					)}
+					{freePage && (
+						<>
+							<div style={{ ...styles.phoneCaption, pointerEvents: "auto", top: freePage.top - 26 * styles.uiScale }}>
+								Phone page{" "}
+								{/* a value below the minimum is only the start of a longer number */}
+								<NumberInput value={ui.page.width} min={MIN_PAGE} label="Page width" style={styles.zoomValue} onChange={(width) => width >= MIN_PAGE && changePage({ width })} />
+								{" × "}
+								<NumberInput value={ui.page.height} min={MIN_PAGE} label="Page height" style={styles.zoomValue} onChange={(height) => height >= MIN_PAGE && changePage({ height })} />
+								{" pt · "}{layout} layout · {design}
+							</div>
+							<div
+								style={{ ...styles.pageCorner, left: freePage.left + freePage.width, top: freePage.top + freePage.height }}
+								title="Drag to change the page size, like a browser window"
+								onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+								onPointerMove={dragPage}
+							/>
 						</>
 					)}
 					<div
 						ref={pixiContainerRef}
-						style={phone
-							? { position: "absolute", ...phone.page, overflow: "hidden", zIndex: 1 }
+						style={page
+							? { position: "absolute", ...page, overflow: "hidden", zIndex: 1 }
 							: styles.pixiContainer}
 					/>
 					<div style={{ ...styles.sceneBar, left: 8 }}>

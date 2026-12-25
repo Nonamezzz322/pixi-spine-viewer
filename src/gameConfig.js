@@ -1,3 +1,4 @@
+import { getInLayout } from "./layout.js";
 import { toGameConfig } from "./particles.js";
 
 // an element as a piece of the game's TypeScript config: single quotes, 4 spaces, tint as 0x number
@@ -25,14 +26,17 @@ const toHex = (color) => "0x" + String(color).replace("#", "").toLowerCase();
 
 const toLines = (config) => Object.entries(config).map(([key, value]) => `${key}: ${key === "tint" ? toHex(value) : toTs(value)},`);
 
-// place: in a slot one position, else { landscape, portrait } like the game's views (desktop uses landscape)
+// place: in a slot one position, else { landscape, portrait } for a phone, and desktop when it is not the same as landscape
 export function getElementConfig(el) {
-	const portrait = el.portrait || el;
+	const landscape = getInLayout(el, "landscape");
+	const portrait = getInLayout(el, "portrait");
+	const isSame = ["x", "y", "scale"].every((key) => landscape[key] === el[key]);
 	const place = el.attach
 		? { spineSlotName: el.attach.slot, position: { x: el.x, y: el.y } }
 		: {
-			positions: { landscape: { x: el.x, y: el.y }, portrait: { x: portrait.x, y: portrait.y } },
-			scale: { landscape: { x: el.scale, y: el.scale }, portrait: { x: portrait.scale, y: portrait.scale } }
+			...(!isSame && { desktop: { position: { x: el.x, y: el.y }, scale: el.scale } }),
+			positions: { landscape: { x: landscape.x, y: landscape.y }, portrait: { x: portrait.x, y: portrait.y } },
+			scale: { landscape: { x: landscape.scale, y: landscape.scale }, portrait: { x: portrait.scale, y: portrait.scale } }
 		};
 	const lines = [`// ${el.name}`, ...toLines(place)];
 	if (el.type === "bitmap") {

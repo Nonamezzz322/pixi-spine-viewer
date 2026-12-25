@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { getGameScale, getPhoneFrame, getWheelChange } from "./view.js";
+import { getGameScale, getLayout, getPageFrame, getPhoneFrame, getWheelChange } from "./view.js";
 
 test("the game's page is the part of the phone screen Safari leaves for it", () => {
 	const portrait = getPhoneFrame("portrait", { width: 402, height: 874 }, 0);
@@ -15,6 +15,17 @@ test("the stage has the same scale as in the game", () => {
 	isNear(getGameScale("portrait", { width: 402, height: 678 }), 0.3722);
 	isNear(getGameScale("landscape", { width: 750, height: 402 }), 0.3722);
 	isNear(getGameScale("desktop", { width: 1440, height: 789 }), 0.7306);
+});
+
+test("a free page picks its layout by its shape, the other views have their own", () => {
+	assert.equal(getLayout("free", { width: 801, height: 800 }), "landscape");
+	assert.equal(getLayout("free", { width: 800, height: 800 }), "portrait");
+	assert.equal(getLayout("desktop", { width: 100, height: 800 }), "desktop");
+});
+
+test("a free page keeps its size when it fits and its shape when it does not", () => {
+	assert.deepEqual(getPageFrame({ width: 360, height: 640 }, { width: 1000, height: 800 }, 50), { left: 320, top: 80, width: 360, height: 640 });
+	assert.deepEqual(getPageFrame({ width: 1000, height: 1400 }, { width: 1000, height: 800 }, 50), { left: 250, top: 50, width: 500, height: 700 });
 });
 
 test("the phone is centred and keeps the margin", () => {

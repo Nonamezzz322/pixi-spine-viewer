@@ -4,6 +4,17 @@ export const DESIGN_SIZES = { desktop: { x: 1920, y: 1080 }, landscape: { x: 192
 // the stage scale of the game's resizer: the whole design size fits into the page
 export const getGameScale = (viewport, { width, height }) => Math.min(width / DESIGN_SIZES[viewport].x, height / DESIGN_SIZES[viewport].y);
 
+// which layout a page shows; a phone goes by its shape, like in the game's resizer
+export const getLayout = (viewport, page) => (viewport !== "free" ? viewport : page.width > page.height ? "landscape" : "portrait");
+
+// a page of any size in the middle of the scene area, drawn smaller only when it does not fit
+export const getPageFrame = (page, area, margin) => {
+	const k = Math.max(0.05, Math.min(1, (area.width - margin * 2) / page.width, (area.height - margin * 2) / page.height));
+	const width = page.width * k;
+	const height = page.height * k;
+	return { left: (area.width - width) / 2, top: (area.height - height) / 2, width, height };
+};
+
 // iPhone 16 Pro screen in points, corners about 55 pt
 const IPHONE = { width: 402, height: 874, radius: 55 };
 // The part of the screen Safari gives to the page (window.innerWidth x innerHeight, which the game's resizer fits the stage into).

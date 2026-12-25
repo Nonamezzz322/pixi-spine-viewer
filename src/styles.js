@@ -658,8 +658,8 @@ export const getStyles = (theme, uiScale = 1) => {
 		// kept between the scene buttons on the left and right, so a big UI size cuts it instead of hiding it under them
 		phoneCaption: {
 			position: "absolute",
-			left: `${scaleFactor * 160}px`,
-			right: `${scaleFactor * 160}px`,
+			left: `${scaleFactor * 200}px`,
+			right: `${scaleFactor * 200}px`,
 			whiteSpace: "nowrap",
 			overflow: "hidden",
 			textOverflow: "ellipsis",
@@ -668,6 +668,19 @@ export const getStyles = (theme, uiScale = 1) => {
 			color: theme === "dark" ? "#bbbbbb" : "#666666",
 			zIndex: 2,
 			pointerEvents: "none"
+		},
+		pageCorner: {
+			position: "absolute",
+			width: `${scaleFactor * 18}px`,
+			height: `${scaleFactor * 18}px`,
+			transform: "translate(-50%, -50%)",
+			borderRadius: `${scaleFactor * 4}px`,
+			border: "2px solid #ffffff",
+			boxSizing: "border-box",
+			backgroundColor: "#6699FF",
+			cursor: "nwse-resize",
+			touchAction: "none",
+			zIndex: 4
 		},
 		zoomSlider: {
 			width: `${scaleFactor * 220}px`,
