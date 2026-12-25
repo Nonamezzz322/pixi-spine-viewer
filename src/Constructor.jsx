@@ -18,7 +18,7 @@ import { textFontsReady } from "./fonts";
 import { createBitmapCountup, easeCountup, formatBitmapValue, toNumberText } from "./countup";
 import { getElementConfig } from "./gameConfig";
 import { DEFAULT_MOTION, MOTIONS, getMotionPlace, hasWay } from "./motion";
-import { getPhoneFrame, getWheelChange } from "./view";
+import { DESIGN_SIZES, getGameScale, getPhoneFrame, getWheelChange } from "./view";
 
 const TYPE_LABELS = { static: "Image", spine: "Spine", bitmap: "Bitmap", text: "Text", emitter: "Emitter", fader: "Fader", mask: "Mask" };
 // screen pixels around a mask point or edge middle that grab it
@@ -31,8 +31,6 @@ const MAX_ZOOM = 10;
 const SLIDER_RANGE = Math.log2(4);
 const UI_KEY = "pixi-spine-viewer.constructor-ui";
 
-// design sizes of base-slot games (4 Clovers Express resizer config); on a phone the stage fits them like the game does
-const DESIGN_SIZES = { landscape: { x: 1920, y: 1080 }, portrait: { x: 1080, y: 1820 } };
 const PHONE_MARGIN = 48;
 const PHONE_BEZEL = 10;
 
@@ -203,11 +201,10 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 
 	const placeRoot = () => {
 		const app = appRef.current;
-		// on a phone the stage fits the page like in the game's resizer; the zoom works on top of that
-		const design = DESIGN_SIZES[viewportRef.current];
-		const fit = design ? Math.min(app.screen.width / design.x, app.screen.height / design.y) : 1;
+		// zoom 100% is the size the game shows
+		const gameScale = getGameScale(viewportRef.current, app.screen);
 		rootRef.current.position.set(app.screen.width / 2 + panRef.current.x, app.screen.height / 2 + panRef.current.y);
-		rootRef.current.scale.set(fit * zoomRef.current);
+		rootRef.current.scale.set(gameScale * zoomRef.current);
 	};
 
 	const changeUi = (changes) => {
@@ -356,7 +353,8 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 
 	useEffect(() => {
 		if (!appRef.current) return;
-		placeRoot();
+		// a zoom left from the other view would show the scene in a size the game never has
+		resetView();
 		for (const el of elementsRef.current) syncObject(el, el);
 	}, [ui.viewport]);
 
@@ -1810,7 +1808,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 								max={SLIDER_RANGE}
 								step="any"
 								value={Math.log2(zoom)}
-								// near the middle it sticks to exactly 100%, so the pixel-exact view is easy to hit
+								// near the middle it sticks to exactly 100%, so the game's size is easy to hit
 								onChange={(e) => setZoomValue(Math.abs(e.target.value) < 0.05 ? 1 : 2 ** parseFloat(e.target.value))}
 								style={styles.zoomSlider}
 								aria-label="Scene zoom"

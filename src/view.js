@@ -1,3 +1,9 @@
+// design sizes of our games, the same in all of them
+export const DESIGN_SIZES = { desktop: { x: 1920, y: 1080 }, landscape: { x: 1920, y: 1080 }, portrait: { x: 1080, y: 1820 } };
+
+// the stage scale of the game's resizer: the whole design size fits into the page
+export const getGameScale = (viewport, { width, height }) => Math.min(width / DESIGN_SIZES[viewport].x, height / DESIGN_SIZES[viewport].y);
+
 // iPhone 16 Pro screen in points, corners about 55 pt
 const IPHONE = { width: 402, height: 874, radius: 55 };
 // The part of the screen Safari gives to the page (window.innerWidth x innerHeight, which the game's resizer fits the stage into).

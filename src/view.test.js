@@ -1,12 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { getPhoneFrame, getWheelChange } from "./view.js";
+import { getGameScale, getPhoneFrame, getWheelChange } from "./view.js";
 
 test("the game's page is the part of the phone screen Safari leaves for it", () => {
 	const portrait = getPhoneFrame("portrait", { width: 402, height: 874 }, 0);
 	assert.deepEqual(portrait.page, { left: 0, top: 62, width: 402, height: 678 });
 	const landscape = getPhoneFrame("landscape", { width: 874 * 2, height: 402 * 2 }, 0);
 	assert.deepEqual(landscape.page, { left: 124, top: 0, width: 1500, height: 804 });
+});
+
+// the numbers are measured in a real game
+test("the stage has the same scale as in the game", () => {
+	const isNear = (a, b) => assert.ok(Math.abs(a - b) < 1e-4, `${a} is not ${b}`);
+	isNear(getGameScale("portrait", { width: 402, height: 678 }), 0.3722);
+	isNear(getGameScale("landscape", { width: 750, height: 402 }), 0.3722);
+	isNear(getGameScale("desktop", { width: 1440, height: 789 }), 0.7306);
 });
 
 test("the phone is centred and keeps the margin", () => {

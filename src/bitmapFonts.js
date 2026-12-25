@@ -62,7 +62,7 @@ export async function readSheet(files) {
 	const image = await loadFileImage(imageFile);
 	const frames = Array.isArray(json.frames) ? json.frames.map((frame) => [frame.filename, frame]) : Object.entries(json.frames);
 	for (const [name, data] of frames) if (data.rotated) throw new Error(`frame ${name} is rotated, pack the sheet without rotation`);
-	return { name: getBaseName(jsonFile.name), image, imageFile, frames };
+	return { name: getBaseName(jsonFile.name), image, imageFile, frames, scale: Number(json.meta?.scale) || 1 };
 }
 
 // frame names are characters or dot, comma, usd…

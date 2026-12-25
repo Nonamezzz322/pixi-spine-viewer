@@ -138,12 +138,15 @@ const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 
 // every frame of a sheet as its own image file, named by the frame, so it is kept and exported like a picked image
 export async function readSheetImages(files) {
-	const { image, frames } = await readSheet(files);
+	const { image, frames, scale } = await readSheet(files);
 	return Promise.all(frames.sort((a, b) => byName(a[0], b[0])).map(async ([name, { frame, sourceSize, spriteSourceSize }]) => {
 		const canvas = document.createElement("canvas");
-		canvas.width = sourceSize?.w || frame.w;
-		canvas.height = sourceSize?.h || frame.h;
-		canvas.getContext("2d").drawImage(image, frame.x, frame.y, frame.w, frame.h, spriteSourceSize?.x || 0, spriteSourceSize?.y || 0, frame.w, frame.h);
+		// a 720p or soft sheet is packed smaller; the game shows its frames in the full size
+		canvas.width = Math.round((sourceSize?.w || frame.w) / scale);
+		canvas.height = Math.round((sourceSize?.h || frame.h) / scale);
+		const ctx = canvas.getContext("2d");
+		ctx.scale(1 / scale, 1 / scale);
+		ctx.drawImage(image, frame.x, frame.y, frame.w, frame.h, spriteSourceSize?.x || 0, spriteSourceSize?.y || 0, frame.w, frame.h);
 		return { name, file: await toImageFile(canvas, name) };
 	}));
 }
