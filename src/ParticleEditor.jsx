@@ -1,22 +1,28 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Application, Container, Graphics, Texture, utils } from "pixi.js";
+import { Application, Container, Graphics, Sprite, Texture, UPDATE_PRIORITY, utils } from "pixi.js";
 import EmitterPanel from "./EmitterPanel";
-import { Field, NumberInput } from "./fields";
+import PresetPanel, { Fold, useOpenGroups } from "./PresetPanel";
+import { Field, NumberField, NumberInput } from "./fields";
 import { PreviewEmitter } from "./PreviewEmitter";
 import { loadFileImage } from "./bitmapFonts";
-import { getParticleZip, saveParticleZip } from "./fileSources";
+import { PRESET_LIST } from "./effectPresets";
+import { deleteEffect, getEffects, getParticleZip, saveEffect, saveParticleZip } from "./fileSources";
 import { TRAIL_NOTE, getEmitterConfig } from "./gameConfig";
-import { GAME_GROUP } from "./gamePresets";
 import { DEFAULT_MOTION, MOTIONS, getMotionPlace, hasWay } from "./motion";
 import { BUILT_IN_IMAGES, getBuiltInFile, getEmitterTexture, readSheetImages, sortByName } from "./particleImages";
-import { COIN_FRAMES, PRESET_GROUPS } from "./particlePresets";
+import { COIN_FRAMES } from "./particlePresets";
 import {
-	DEFAULT_PARTICLE, addTextures, createEmitterConfig, getDirection, getEndTime, getHandles, getMove, getShape, getShapeData, getTextureNames, moveHandle, multiplySize, parseConfig,
-	setConfigTextures, setTextures
+	DEFAULT_PARTICLE, addTextures, createEmitterConfig, deleteLinePoint, getDirection, getEndTime, getFly, getFlyPlace, getHandles, getLine, getMove, getNeededCount, getShape, getShapeData, getTextureNames,
+	moveHandle, multiplySize, parseConfig, renameTextures, setConfigTextures, setTextures
 } from "./particles";
+import { createPicture } from "./pictures";
 import { loadCoinFrames } from "./presets";
+import { readEmitters } from "./readConfig";
+import { getEdgeMiddle } from "./polygon";
 import { createSceneZip, downloadFile, findAssetFile, readSceneZip } from "./scene";
-import { getWheelChange } from "./view";
+import { startVideo } from "./video";
+import { DESIGN_SIZES, getWheelChange } from "./view";
+import { NO_CHANGE, changeWhole } from "./wholeEffect";
 
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 10;
@@ -28,16 +34,36 @@ const UNDO_PAUSE = 500;
 const MAX_UNDO = 100;
 // an effect with an end plays again after this pause
 const REPEAT_PAUSE = 0.4;
-// the landscape design size of the games
-const GAME_SCREEN = { width: 1920, height: 1080 };
-const GROUPS = [...PRESET_GROUPS, GAME_GROUP];
-const PRESETS = GROUPS.flatMap((group) => group.presets);
+const FRAMES = { landscape: "1920 × 1080", portrait: "1080 × 1820" };
+const FIRST_PRESET = PRESET_LIST[1].presets[0];
+const PRESET_NAMES = PRESET_LIST.flatMap((group) => group.presets).flatMap(({ name, parts = [] }) => [name, ...parts.map((part) => part.name)]);
+const FRAME_TIME = 1 / 60;
+// an endless effect is recorded for this many seconds, and the timeline has room for this many at most
+const VIDEO_TIME = 5;
+const MAX_TIMELINE = 20;
+// the most particles and the most covered screens among the coin rains of our games ("Coins highest" of base-slot)
+const HEAVIEST = { count: 1042, cover: 3.3 };
+// sliders of the whole effect; their steps are powers of two, so the middle is "as it is"
+const WHOLE_SLIDERS = {
+	count: { text: "Particles", title: "How many particles come out" },
+	size: { text: "Size", title: "The whole effect: images, distances, speed and gravity together" },
+	speed: { text: "Speed", title: "The same picture, only the time goes faster or slower" },
+	life: { text: "Life", title: "How long every particle lives" }
+};
 // enough mouse places for the longest trail
 const MAX_MOUSE_POINTS = 2000;
 
+// keeps the backdrop apart from the images of the particles
+const BACKDROP_FOLDER = "backdrop/";
+
 const isImage = (file) => file.type.startsWith("image/");
-const hasFile = (files, extension) => files.some((file) => file.name.toLowerCase().endsWith(extension));
 const getBaseName = (path) => path.split("/").pop().replace(/\.[^.]+$/, "");
+// an effect with an end has the whole of it on the timeline, an endless one two lives of its particles
+const getTimelineLength = (emitters) => {
+	const times = emitters.map(({ delay = 0, config }) => delay + Math.min(getEndTime(config), Math.min(MAX_TIMELINE, Math.max(config.lifetime.min, config.lifetime.max) * 2)));
+	return Math.max(1, ...times);
+};
+const isField = ({ tagName, type }) => ["TEXTAREA", "SELECT"].includes(tagName) || (tagName === "INPUT" && !["checkbox", "range", "color"].includes(type));
 const getSeed = () => Math.floor(Math.random() * 2 ** 31);
 const usesCoins = (config) => (getTextureNames(config) || []).some((name) => COIN_FRAMES.includes(name));
 
@@ -48,21 +74,44 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 	const [paused, setPaused] = useState(false);
 	const [speed, setSpeed] = useState(1);
 	const [showHandles, setShowHandles] = useState(true);
+	// the same random numbers every time the effect starts
+	const [isSame, setIsSame] = useState(false);
+	const [soloId, setSoloId] = useState(null);
+	// the effect to compare with: { emitters, motion }
+	const [before, setBefore] = useState(null);
+	const [showBefore, setShowBefore] = useState(false);
+	// the game's screen on the canvas, and a picture (a screenshot of the game) on it
+	const [frame, setFrame] = useState("landscape");
+	const [backdrop, setBackdrop] = useState(null);
+	const [isRecording, setIsRecording] = useState(false);
+	const [effects, setEffects] = useState([]);
+	const [effectName, setEffectName] = useState("");
+	const [openGroups, toggleGroup] = useOpenGroups(["Whole effect", PRESET_LIST[0].name]);
 	const [zoom, setZoom] = useState(1);
 	const [errorMsg, setErrorMsg] = useState("");
 	const [copied, setCopied] = useState(false);
 
 	const pixiContainerRef = useRef(null);
 	const statsRef = useRef(null);
+	const timeSliderRef = useRef(null);
+	const timeTextRef = useRef(null);
 	const fileInputRef = useRef(null);
 	const onFilesRef = useRef(null);
 	const appRef = useRef(null);
+	// root moves with the view, it has the backdrop and the layers of the emitters
 	const rootRef = useRef(null);
+	const backdropRef = useRef(null);
+	const layersRef = useRef(null);
 	const handlesRef = useRef(null);
 	const projectRef = useRef(project);
 	const playersRef = useRef(new Map());
 	const imagesRef = useRef(new Map());
 	const historyRef = useRef({ past: [], future: [], time: 0 });
+	// what the last click on a preset has put, until it is changed
+	const putRef = useRef([]);
+	// the sliders of the whole effect: what they started from, their values and what came out
+	const wholeRef = useRef({});
+	const videoRef = useRef(null);
 	const timeRef = useRef(0);
 	const seedRef = useRef(getSeed());
 	const settingsRef = useRef({});
@@ -74,7 +123,7 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 	// nothing is saved until the saved project is back, or an empty one would replace it
 	const loadingRef = useRef(true);
 
-	settingsRef.current = { paused, speed, showHandles };
+	settingsRef.current = { paused, speed, showHandles, isSame, soloId, before, showBefore, frame, isRecording };
 	const { emitters, selectedId, motion } = project;
 	const selected = emitters.find((item) => item.id === selectedId);
 
@@ -91,6 +140,7 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 		if (isNewStep || now - history.time > UNDO_PAUSE) history.past = [...history.past, projectRef.current].slice(-MAX_UNDO);
 		history.future = [];
 		history.time = isNewStep ? 0 : now;
+		setShowBefore(false);
 		showProject(next);
 	};
 
@@ -112,23 +162,51 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 		changeProject({ ...rest, emitters: list.map((item) => (item.id === id ? { ...item, ...changes } : item)) }, isNewStep);
 	};
 
-	const getFreeName = (name) => {
+	const getFreeName = (name, others = projectRef.current.emitters) => {
 		let freeName = name;
-		for (let i = 2; projectRef.current.emitters.some((item) => item.name === freeName); i++) freeName = `${name} ${i}`;
+		for (let i = 2; others.some((item) => item.name === freeName); i++) freeName = `${name} ${i}`;
 		return freeName;
 	};
 
-	const createEmitter = (name, config) => ({ id: crypto.randomUUID(), name: getFreeName(name), visible: true, config });
+	// parts: [{ name, config, delay, visible }], others: the emitters that stay next to the new ones
+	const createEmitters = (parts, others) => {
+		const list = [];
+		for (const { name, config, delay = 0, visible = true } of parts) list.push({ id: crypto.randomUUID(), name: getFreeName(name, [...others, ...list]), visible, delay, config });
+		return list;
+	};
 
-	const addEmitter = (name, config) => {
-		const added = createEmitter(name, config);
-		changeProject({ ...projectRef.current, emitters: [...projectRef.current.emitters, added], selectedId: added.id }, true);
+	const addEmitters = (parts, others = projectRef.current.emitters, changes = {}) => {
+		const added = createEmitters(parts, others);
+		changeProject({ ...projectRef.current, ...changes, emitters: [...others, ...added], selectedId: added.at(-1).id }, true);
+		return added;
+	};
+	const addEmitter = (name, config) => addEmitters([{ name, config }]);
+
+	const markBefore = () => {
+		const { emitters: list, motion: way } = projectRef.current;
+		setBefore({ emitters: list, motion: way });
+		setShowBefore(false);
+	};
+
+	const isWholeSame = wholeRef.current.result === emitters;
+	const wholeValues = isWholeSame ? wholeRef.current.values : NO_CHANGE;
+	// the sliders always count from the effect they started with, so moving one back gives it back
+	const changeWholeEffect = (changes) => {
+		const { emitters: list } = projectRef.current;
+		const { result, start, values } = wholeRef.current;
+		const isGoingOn = result === list;
+		const next = { start: isGoingOn ? start : list, values: { ...(isGoingOn ? values : NO_CHANGE), ...changes } };
+		next.result = changeWhole(next.start, next.values);
+		wholeRef.current = next;
+		changeProject({ ...projectRef.current, emitters: next.result });
 	};
 
 	const deleteEmitter = (id) => {
 		const list = projectRef.current.emitters.filter((item) => item.id !== id);
 		changeProject({ ...projectRef.current, emitters: list, selectedId: projectRef.current.selectedId === id ? list.at(-1)?.id ?? null : projectRef.current.selectedId }, true);
 	};
+
+	const copyEmitter = (item) => addEmitters([{ ...structuredClone(item), name: item.name.replace(/ \d+$/, "") }]);
 
 	const setMotion = (changes) => changeProject({ ...projectRef.current, motion: { ...projectRef.current.motion, ...changes } });
 
@@ -212,35 +290,104 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 		else addEmitter("Emitter", config);
 	};
 
-	const usePreset = async (preset) => {
+	// the images of a saved effect by name; another image with a used name gets a new one
+	const readEffect = async (zip) => {
+		const { scene, files } = await readSceneZip(zip);
+		const names = {};
+		for (const [name, path] of Object.entries(scene.particleTextures || {})) {
+			const file = findAssetFile(files, path);
+			if (!file) continue;
+			names[name] = getImageName(name, file);
+			if (!imagesRef.current.has(names[name])) await loadImage(names[name], file);
+		}
+		return scene.elements.filter((item) => item.type === "emitter").map(({ name, visible, delay, config }) => ({
+			name,
+			visible,
+			delay,
+			motion: scene.motion?.type,
+			config: renameTextures(config, names)
+		}));
+	};
+
+	// a preset has one emitter, several "parts" or is a saved zip
+	const getParts = async (preset) => {
+		const parts = preset.zip
+			? await readEffect(preset.zip)
+			: (preset.parts || [preset]).map(({ name, images, config, delay, motion: way }) => ({ name, delay, motion: way, config: parseConfig(config, images) }));
+		if (parts.some(({ config }) => usesCoins(config))) await loadCoinFrames();
+		return parts;
+	};
+
+	const getPicture = async (preset) => createPicture(appRef.current.renderer, await getParts(preset), (name) => getTexture(name) || getEmitterTexture(name));
+
+	const usePreset = async (preset, isAdded = false) => {
 		try {
-			const config = parseConfig(JSON.stringify(preset.config), preset.images);
-			if (usesCoins(config)) await loadCoinFrames();
+			const parts = await getParts(preset);
+			const presetMotion = parts.find((part) => part.motion && part.motion !== "none")?.motion;
 			// a trail needs a motion to be seen, the other effects stand still again; a motion chosen by hand stays
-			const { motion: oldMotion } = projectRef.current;
+			const { motion: oldMotion, emitters: list, selectedId: id } = projectRef.current;
 			let newMotion = oldMotion;
-			if (preset.motion && (oldMotion.type === "none" || oldMotion.byPreset)) newMotion = { ...oldMotion, type: preset.motion, byPreset: true };
-			if (!preset.motion && oldMotion.byPreset) newMotion = { ...oldMotion, type: "none", byPreset: false };
-			const target = projectRef.current.emitters.find((item) => item.id === projectRef.current.selectedId);
-			if (!target) {
-				addEmitter(preset.name, config);
-				showProject({ ...projectRef.current, motion: newMotion });
-				return;
+			if (presetMotion && (oldMotion.type === "none" || oldMotion.byPreset)) newMotion = { ...oldMotion, type: presetMotion, byPreset: true };
+			if (!presetMotion && oldMotion.byPreset && !isAdded) newMotion = { ...oldMotion, type: "none", byPreset: false };
+			const target = list.find((item) => item.id === id);
+			// what the last click has put gives its place to the next one, until it is changed
+			const isPut = putRef.current.length > 0 && putRef.current.every((item) => list.includes(item));
+			if (isAdded || !target || parts.length > 1 || (isPut && putRef.current.length > 1)) {
+				const others = isPut && !isAdded ? list.filter((item) => !putRef.current.includes(item)) : list;
+				const added = addEmitters(parts, others, { motion: newMotion });
+				putRef.current = isAdded ? [] : added;
+			} else {
+				const [{ config }] = parts;
+				// own images stay, so one image can be tried with every effect
+				const own = preset.zip ? [] : (getTextureNames(target.config) || []).filter((name) => imagesRef.current.has(name));
+				if (own.length > 0) {
+					keepSize(config, getTextureNames(config)[0], own[0]);
+					setTextures(config, own, "random");
+				}
+				// a name typed by hand stays too
+				const isPresetName = PRESET_NAMES.includes(target.name.replace(/ \d+$/, "")) || /^Emitter( \d+)?$/.test(target.name);
+				const changed = { ...target, config, ...(isPresetName && target.name !== preset.name ? { name: getFreeName(preset.name) } : {}) };
+				changeProject({ ...projectRef.current, motion: newMotion, emitters: list.map((item) => (item.id === id ? changed : item)) }, true);
+				putRef.current = [changed];
 			}
-			// own images stay, so one image can be tried with every effect
-			const own = (getTextureNames(target.config) || []).filter((name) => imagesRef.current.has(name));
-			if (own.length > 0) {
-				keepSize(config, getTextureNames(config)[0], own[0]);
-				setTextures(config, own, "random");
-			}
-			// a name typed by hand stays too
-			const isPresetName = PRESETS.some(({ name }) => target.name.replace(/ \d+$/, "") === name) || /^Emitter( \d+)?$/.test(target.name);
-			changeEmitter(target.id, { config, ...(isPresetName && target.name !== preset.name ? { name: getFreeName(preset.name) } : {}) }, true);
-			showProject({ ...projectRef.current, motion: newMotion });
+			markBefore();
 			restart();
 			setErrorMsg("");
 		} catch (err) {
 			setErrorMsg("Preset failed to load: " + err.message);
+		}
+	};
+
+	const saveOwnEffect = async (name) => {
+		try {
+			if (effects.some((effect) => effect.name === name) && !window.confirm(`Replace the saved effect "${name}"?`)) return;
+			await saveEffect(name, await createZip(getUsedImages()));
+			setEffects(await getEffects());
+			setEffectName(name);
+			setErrorMsg("");
+		} catch (err) {
+			setErrorMsg("The effect is not saved: " + err.message);
+		}
+	};
+
+	const openOwnEffect = async ({ name, zip }) => {
+		try {
+			await openZip(zip, true);
+			setEffectName(name);
+			restart();
+			setErrorMsg("");
+		} catch (err) {
+			setErrorMsg("The effect failed to open: " + err.message);
+		}
+	};
+
+	const deleteOwnEffect = async ({ name }) => {
+		if (!window.confirm(`Delete the saved effect "${name}"? It can not be brought back`)) return;
+		try {
+			await deleteEffect(name);
+			setEffects(await getEffects());
+		} catch (err) {
+			setErrorMsg("The effect is not deleted: " + err.message);
 		}
 	};
 
@@ -271,8 +418,10 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 		motion: projectRef.current.motion,
 		elements: getMovingEmitters().map((item) => ({ type: "emitter", ...item })),
 		fonts: [],
-		particleTextures: Object.fromEntries([...images].map(([name, file]) => [name, file.name]))
-	}, new Map([...images.values()].map((file) => [file.name, file])));
+		particleTextures: Object.fromEntries([...images].map(([name, file]) => [name, file.name])),
+		frame,
+		...(backdrop && { backdrop: BACKDROP_FOLDER + backdrop.name })
+	}, new Map([...[...images.values()].map((file) => [file.name, file]), ...(backdrop ? [[BACKDROP_FOLDER + backdrop.name, backdrop]] : [])]));
 
 	const getUsedNames = () => {
 		const names = new Set();
@@ -296,12 +445,39 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 		}
 		if (found.some((item) => usesCoins(item.config))) await loadCoinFrames();
 		// the scene finds its emitters by the id; a scene zip has only its own numbers
-		const list = found.map(({ id, name, visible = true, config }) => ({ id: typeof id === "string" ? id : crypto.randomUUID(), name, visible, config: checkConfig(config) }));
+		const list = found.map(({ id, name, visible = true, delay = 0, config }) => ({ id: typeof id === "string" ? id : crypto.randomUUID(), name, visible, delay, config: checkConfig(config) }));
 		for (const player of playersRef.current.values()) player.config = null;
 		const next = { emitters: list, selectedId: list[0]?.id ?? null, motion: { ...DEFAULT_MOTION, ...(scene.motion?.type in MOTIONS ? scene.motion : {}) } };
 		if (isNewStep) changeProject(next, true);
 		else showProject(next);
 		if (scene.background) setBackground(scene.background);
+		setFrame(scene.frame in FRAMES ? scene.frame : "landscape");
+		setBackdrop((scene.backdrop && files.get(scene.backdrop)) || null);
+		setSoloId(null);
+		putRef.current = [];
+		markBefore();
+	};
+
+	// emitters from the text of a game's file or from JSON
+	const addFromText = (text, name) => {
+		const parts = readEmitters(text).map((item) => ({
+			name: name && item.name === "Emitter" ? name : item.name,
+			delay: item.delay,
+			config: checkConfig(parseConfig(item.config, item.images || [DEFAULT_PARTICLE]))
+		}));
+		addEmitters(parts);
+		if (parts.some(({ config }) => usesCoins(config))) loadCoinFrames().then(redraw).catch((err) => setErrorMsg("Coin frames failed to load: " + err.message));
+		markBefore();
+		restart();
+		setErrorMsg("");
+	};
+
+	const pasteFromGame = async () => {
+		try {
+			addFromText(await navigator.clipboard.readText());
+		} catch (err) {
+			setErrorMsg("Paste failed: " + err.message);
+		}
 	};
 
 	// a project zip, emitter configs, sheets and images, in any mix
@@ -316,11 +492,12 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 			}
 			let images = files.filter(isImage);
 			const sheetImages = [];
+			for (const codeFile of files.filter((file) => /\.[jt]s$/i.test(file.name))) addFromText(await codeFile.text(), getBaseName(codeFile.name));
 			for (const jsonFile of files.filter((file) => file.name.toLowerCase().endsWith(".json"))) {
 				const text = await jsonFile.text();
 				const json = JSON.parse(text);
 				if (!json.frames) {
-					addEmitter(getBaseName(jsonFile.name), checkConfig(parseConfig(text, [DEFAULT_PARTICLE])));
+					addFromText(text, getBaseName(jsonFile.name));
 					continue;
 				}
 				const sheetImage = images.find((file) => file.name === json.meta?.image) || images[0];
@@ -330,7 +507,7 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 			}
 			const all = [...sheetImages, ...sortByName(images).map((file) => ({ name: file.name.split("/").pop(), file }))];
 			if (all.length > 0) await addImages(all);
-			else if (!hasFile(files, ".json")) throw new Error("drop images, a sheet, an emitter .json or a project .zip");
+			else if (!files.some((file) => /\.(json|[jt]s)$/i.test(file.name))) throw new Error("drop images, a sheet, an emitter .json, a game's .ts file or a project .zip");
 			setErrorMsg("");
 		} catch (err) {
 			setErrorMsg("Files error: " + err.message);
@@ -350,7 +527,7 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 
 	const copyGameConfig = async () => {
 		try {
-			const texts = projectRef.current.emitters.map((item) => getEmitterConfig(item.name, item.config));
+			const texts = projectRef.current.emitters.map((item) => getEmitterConfig(item.name, item.config, item.delay));
 			if (projectRef.current.motion.type !== "none") texts.unshift(TRAIL_NOTE);
 			await navigator.clipboard.writeText(texts.join("\n\n"));
 			setCopied(true);
@@ -362,11 +539,22 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 
 	// ---- playing
 
+	// every emitter is played again up to the same moment
+	const redraw = () => {
+		for (const player of playersRef.current.values()) player.config = null;
+	};
+
 	const restart = () => {
 		timeRef.current = 0;
 		mousePointsRef.current = [];
-		seedRef.current = getSeed();
-		for (const player of playersRef.current.values()) player.config = null;
+		if (!settingsRef.current.isSame) seedRef.current = getSeed();
+		redraw();
+	};
+
+	const goToTime = (time) => {
+		timeRef.current = Math.max(0, time);
+		setPaused(true);
+		redraw();
 	};
 
 	// an error here would stop the pixi ticker and freeze the canvas, so only the broken emitter stops
@@ -380,10 +568,13 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 	};
 
 	// every emitter of the project has a player: its layer on the canvas, the running emitter, the config and motion it was made from
+	const getShown = () => (settingsRef.current.showBefore && settingsRef.current.before) || projectRef.current;
+
 	const syncPlayers = () => {
 		const players = playersRef.current;
-		const { emitters: list, motion: way } = projectRef.current;
-		const getPlace = way.type === "none" ? null : (time) => getMotionPlace(way, time, mousePointsRef.current);
+		const { emitters: list, motion: way } = getShown();
+		const { soloId: solo } = settingsRef.current;
+		const hasSolo = list.some((item) => item.id === solo);
 		for (const [id, player] of players) {
 			if (list.some((item) => item.id === id)) continue;
 			player.emitter?.destroy();
@@ -391,29 +582,31 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 			players.delete(id);
 		}
 		list.forEach((item, i) => {
-			if (!players.has(item.id)) players.set(item.id, { layer: rootRef.current.addChild(new Container()), emitter: null, config: null, motion: null });
+			const { delay = 0 } = item;
+			if (!players.has(item.id)) players.set(item.id, { layer: layersRef.current.addChild(new Container()), emitter: null, config: null, motion: null, delay, isWaiting: false });
 			const player = players.get(item.id);
-			if (rootRef.current.getChildIndex(player.layer) !== i) rootRef.current.setChildIndex(player.layer, i);
-			player.layer.visible = item.visible;
-			if (player.config === item.config && player.motion === way) return;
-			player.config = item.config;
-			player.motion = way;
+			if (layersRef.current.getChildIndex(player.layer) !== i) layersRef.current.setChildIndex(player.layer, i);
+			player.layer.visible = hasSolo ? item.id === solo : item.visible;
+			const isWaiting = timeRef.current < delay;
+			if (player.config === item.config && player.motion === way && player.delay === delay && player.isWaiting === isWaiting) return;
+			Object.assign(player, { config: item.config, motion: way, delay, isWaiting });
 			player.emitter?.destroy();
 			player.emitter = null;
+			if (isWaiting) return;
+			const getPlace = way.type === "none" ? null : (time) => getMotionPlace(way, time + delay, mousePointsRef.current);
 			runSafe(player, () => {
-				player.emitter = new PreviewEmitter(player.layer, prepareConfig(item.config), timeRef.current, seedRef.current + i, getPlace);
+				player.emitter = new PreviewEmitter(player.layer, prepareConfig(item.config), timeRef.current - delay, seedRef.current + i, getPlace);
 			});
 		});
 	};
 
 	const play = (dt) => {
-		const visible = projectRef.current.emitters.filter((item) => item.visible);
-		const end = Math.max(...visible.map((item) => getEndTime(item.config)));
-		if (dt > 0 && visible.length > 0 && timeRef.current > end + REPEAT_PAUSE) restart();
+		const end = getEnd(getShown().emitters);
+		if (dt > 0 && timeRef.current > end + REPEAT_PAUSE) restart();
 		syncPlayers();
 		if (dt === 0) return;
 		timeRef.current += dt;
-		if (projectRef.current.motion.type === "mouse") {
+		if (getShown().motion.type === "mouse") {
 			mousePointsRef.current.push({ time: timeRef.current, ...mouseRef.current });
 			if (mousePointsRef.current.length > MAX_MOUSE_POINTS * 2) mousePointsRef.current.splice(0, MAX_MOUSE_POINTS);
 		}
@@ -428,21 +621,30 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 	};
 
 	// the handles of the selected emitter and a "move" point for each other one, on the screen
-	const getScreenHandles = () => projectRef.current.emitters.filter((item) => item.visible).flatMap((item) => (
+	const isShown = (item) => (projectRef.current.emitters.some(({ id }) => id === settingsRef.current.soloId) ? item.id === settingsRef.current.soloId : item.visible);
+	const getScreenHandles = () => projectRef.current.emitters.filter(isShown).flatMap((item) => (
 		getHandles(item.config, 1 / viewRef.current.zoom)
 			.filter((handle) => handle.name === "move" || item.id === projectRef.current.selectedId)
 			.map((handle) => ({ ...handle, ...toScreen(handle), id: item.id }))
 	));
 
+	// the moment the last particle of the shown emitters is gone
+	const getEnd = (list) => {
+		const shown = list.filter(isShown);
+		return shown.length > 0 ? Math.max(...shown.map((item) => (item.delay || 0) + getEndTime(item.config))) : Infinity;
+	};
+
 	const drawHandles = () => {
 		const g = handlesRef.current;
 		g.clear();
-		if (!settingsRef.current.showHandles) return;
+		if (!settingsRef.current.showHandles || settingsRef.current.isRecording) return;
 		const { zoom: scale } = viewRef.current;
-		const corner = toScreen({ x: -GAME_SCREEN.width / 2, y: -GAME_SCREEN.height / 2 });
-		g.lineStyle(1, 0x888888, 0.6).drawRect(corner.x, corner.y, GAME_SCREEN.width * scale, GAME_SCREEN.height * scale);
+		const screen = DESIGN_SIZES[settingsRef.current.frame];
+		const corner = toScreen({ x: -screen.x / 2, y: -screen.y / 2 });
+		g.lineStyle(1, 0x888888, 0.6).drawRect(corner.x, corner.y, screen.x * scale, screen.y * scale);
+		if (settingsRef.current.showBefore) return;
 		const item = projectRef.current.emitters.find(({ id }) => id === projectRef.current.selectedId);
-		if (item?.visible) {
+		if (item && isShown(item)) {
 			const { config } = item;
 			const { x, y } = toScreen(config.pos);
 			const { motion: way } = projectRef.current;
@@ -457,7 +659,16 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 				if (data.innerRadius) g.drawCircle(x + data.x * scale, y + data.y * scale, data.innerRadius * scale);
 			}
 			if (getShape(config) === "rect") g.drawRect(x + data.x * scale, y + data.y * scale, data.w * scale, data.h * scale);
-			if (getMove(config) !== "none") {
+			const line = getLine(config);
+			if (line) line.forEach((point, i) => g[i ? "lineTo" : "moveTo"](x + point.x * scale, y + point.y * scale));
+			const fly = getFly(config);
+			if (fly) {
+				g.lineStyle(2, 0x33dd77, 0.8).moveTo(x, y);
+				for (let i = 1; i <= 24; i++) {
+					const place = getFlyPlace(fly, i / 24);
+					g.lineTo(x + place.x * scale, y + place.y * scale);
+				}
+			} else if (getMove(config) !== "none") {
 				const { angle, spread } = getDirection(config);
 				const [from, to] = [angle - spread / 2, angle + spread / 2].map((degrees) => (degrees * Math.PI) / 180);
 				g.lineStyle(1, 0xffaa00, 0.8).beginFill(0xffaa00, 0.12);
@@ -470,10 +681,10 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 		}
 		g.lineStyle(1, 0x000000, 0.8);
 		for (const handle of getScreenHandles()) {
-			const color = { move: 0xffffff, direction: 0xffaa00, spread: 0xffaa00 }[handle.name] || 0x00aaff;
+			const color = { move: 0xffffff, direction: 0xffaa00, spread: 0xffaa00, target: 0x33dd77, bend: 0x33dd77 }[handle.name] || 0x00aaff;
 			g.beginFill(color, handle.id === projectRef.current.selectedId ? 1 : 0.5);
 			if (handle.name === "move") g.drawRect(handle.x - 6, handle.y - 6, 12, 12);
-			else g.drawCircle(handle.x, handle.y, handle.name === "spread" ? 5 : 7);
+			else g.drawCircle(handle.x, handle.y, { spread: 5, bend: 5, edge: 3 }[handle.name] || 7);
 			g.endFill();
 		}
 	};
@@ -497,7 +708,62 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 
 	const showGameScreen = () => {
 		const { width, height } = appRef.current.screen;
-		setView({ x: 0, y: 0, zoom: Math.min(width / GAME_SCREEN.width, height / GAME_SCREEN.height) * 0.95 });
+		const screen = DESIGN_SIZES[settingsRef.current.frame];
+		setView({ x: 0, y: 0, zoom: Math.min(width / screen.x, height / screen.y) * 0.95 });
+	};
+
+	// ---- how heavy the effect is
+
+	// how many times the particles cover the game's screen: what is outside of it costs almost nothing
+	const getCover = () => {
+		const { x: width, y: height } = DESIGN_SIZES[settingsRef.current.frame];
+		let area = 0;
+		for (const { layer } of playersRef.current.values()) {
+			if (!layer.visible) continue;
+			for (const { x, y, alpha, width: w, height: h } of layer.children) if (alpha > 0 && Math.abs(x) < width / 2 && Math.abs(y) < height / 2) area += w * h;
+		}
+		return area / (width * height);
+	};
+
+	const showStats = (fps) => {
+		const shown = getShown().emitters.filter(isShown);
+		const count = [...playersRef.current.values()].reduce((sum, { layer, emitter }) => sum + (layer.visible && emitter ? emitter.particleCount : 0), 0);
+		const most = shown.reduce((sum, { config }) => sum + Math.min(config.maxParticles, getNeededCount(config)), 0);
+		const cover = getCover();
+		const isHeavy = most > HEAVIEST.count || cover > HEAVIEST.cover;
+		statsRef.current.textContent = `${count} particles, most ${most}\ncovers the screen ${cover.toFixed(1)}×\n${Math.round(fps)} fps${isHeavy ? "\nheavier than any rain in our games" : ""}`;
+		statsRef.current.style.color = isHeavy ? "#ff8a50" : "#ffffff";
+	};
+
+	// ---- video
+
+	const stopVideo = async () => {
+		const recorded = videoRef.current;
+		if (!recorded) return;
+		videoRef.current = null;
+		setIsRecording(false);
+		try {
+			downloadFile(`${(projectRef.current.emitters[0]?.name || "effect").replace(/[^\w-]+/g, "-").toLowerCase()}.${recorded.video.extension}`, await recorded.video.stop());
+		} catch (err) {
+			setErrorMsg("Video failed: " + err.message);
+		}
+	};
+
+	const recordVideo = () => {
+		if (videoRef.current) {
+			stopVideo();
+			return;
+		}
+		try {
+			const end = getEnd(projectRef.current.emitters);
+			videoRef.current = { video: startVideo(appRef.current.view, background), end: Number.isFinite(end) ? end + REPEAT_PAUSE / 2 : VIDEO_TIME };
+			setIsRecording(true);
+			setPaused(false);
+			restart();
+			setErrorMsg("");
+		} catch (err) {
+			setErrorMsg("Video failed: " + err.message);
+		}
 	};
 
 	useEffect(() => {
@@ -511,6 +777,9 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 		});
 		pixiContainerRef.current.appendChild(app.view);
 		rootRef.current = new Container();
+		backdropRef.current = rootRef.current.addChild(new Sprite(Texture.EMPTY));
+		backdropRef.current.anchor.set(0.5);
+		layersRef.current = rootRef.current.addChild(new Container());
 		handlesRef.current = new Graphics();
 		app.stage.addChild(rootRef.current, handlesRef.current);
 		appRef.current = app;
@@ -518,16 +787,42 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 			const { paused: isPaused, speed: rate } = settingsRef.current;
 			play(isPaused ? 0 : (app.ticker.deltaMS / 1000) * rate);
 			drawHandles();
-			const count = [...playersRef.current.values()].reduce((sum, { layer, emitter }) => sum + (layer.visible && emitter ? emitter.particleCount : 0), 0);
-			statsRef.current.textContent = `${count} particles · ${Math.round(app.ticker.FPS)} fps`;
+			showStats(app.ticker.FPS);
+			// the browser keeps the value inside the slider's limits
+			timeSliderRef.current.value = timeRef.current;
+			timeTextRef.current.textContent = `${timeRef.current.toFixed(2)} s`;
 		});
+		// after pixi has drawn the canvas
+		app.ticker.add(() => {
+			const recorded = videoRef.current;
+			if (!recorded) return;
+			recorded.video.addFrame();
+			if (timeRef.current >= recorded.end) stopVideo();
+		}, undefined, UPDATE_PRIORITY.UTILITY);
 	}, []);
 
 	useEffect(() => {
 		const { ticker } = appRef.current;
 		if (active) ticker.start();
-		else ticker.stop();
+		else {
+			ticker.stop();
+			stopVideo();
+		}
 	}, [active]);
+
+	useEffect(() => {
+		let isOld = false;
+		const setTexture = (texture) => {
+			const { x: width, y: height } = DESIGN_SIZES[frame];
+			backdropRef.current.texture = texture;
+			backdropRef.current.scale.set(texture === Texture.EMPTY ? 1 : Math.min(width / texture.width, height / texture.height));
+		};
+		if (!backdrop) setTexture(Texture.EMPTY);
+		else loadFileImage(backdrop).then((image) => isOld || setTexture(Texture.from(image))).catch((err) => setErrorMsg("The picture failed to load: " + err.message));
+		return () => {
+			isOld = true;
+		};
+	}, [backdrop, frame]);
 
 	useEffect(() => {
 		const observer = new ResizeObserver(([entry]) => {
@@ -545,7 +840,7 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 	useEffect(() => {
 		const { view } = appRef.current;
 		const findHandle = (e) => {
-			if (!settingsRef.current.showHandles) return null;
+			if (!settingsRef.current.showHandles || settingsRef.current.showBefore) return null;
 			const rect = view.getBoundingClientRect();
 			// the handles drawn last are on top
 			return getScreenHandles().findLast(({ x, y }) => Math.hypot(e.clientX - rect.left - x, e.clientY - rect.top - y) <= HANDLE_RADIUS);
@@ -559,6 +854,15 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 			if (handle) {
 				if (handle.id !== projectRef.current.selectedId) selectEmitter(handle.id);
 				dragRef.current = handle;
+				// a click between two points of a line adds a point there, and the drag goes on with it
+				if (handle.name === "edge") {
+					const config = structuredClone(projectRef.current.emitters.find(({ id }) => id === handle.id).config);
+					const line = getLine(config);
+					const { x, y } = getEdgeMiddle(line, handle.index);
+					line.splice(handle.index + 1, 0, { x: Math.round(x), y: Math.round(y) });
+					changeEmitter(handle.id, { config }, true);
+					dragRef.current = { ...handle, name: "point", index: handle.index + 1 };
+				}
 			} else {
 				dragRef.current = { x: e.clientX - viewRef.current.x, y: e.clientY - viewRef.current.y };
 			}
@@ -577,11 +881,18 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 			const item = projectRef.current.emitters.find(({ id }) => id === drag.id);
 			if (!item) return;
 			const config = structuredClone(item.config);
-			moveHandle(config, drag.name, toScene(e));
+			moveHandle(config, drag.name, toScene(e), drag.index);
 			changeEmitter(item.id, { config });
 		};
 		const stopDrag = () => {
 			dragRef.current = null;
+		};
+		const onDoubleClick = (e) => {
+			const handle = findHandle(e);
+			if (handle?.name !== "point") return;
+			const config = structuredClone(projectRef.current.emitters.find(({ id }) => id === handle.id).config);
+			deleteLinePoint(getLine(config), handle.index);
+			changeEmitter(handle.id, { config }, true);
 		};
 		const onWheel = (e) => {
 			e.preventDefault();
@@ -592,12 +903,14 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 		view.addEventListener("pointermove", onPointerMove);
 		view.addEventListener("pointerup", stopDrag);
 		view.addEventListener("pointercancel", stopDrag);
+		view.addEventListener("dblclick", onDoubleClick);
 		view.addEventListener("wheel", onWheel, { passive: false });
 		return () => {
 			view.removeEventListener("pointerdown", onPointerDown);
 			view.removeEventListener("pointermove", onPointerMove);
 			view.removeEventListener("pointerup", stopDrag);
 			view.removeEventListener("pointercancel", stopDrag);
+			view.removeEventListener("dblclick", onDoubleClick);
 			view.removeEventListener("wheel", onWheel);
 		};
 	}, []);
@@ -616,9 +929,36 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 				e.preventDefault();
 				setPaused((prev) => !prev);
 			}
+			// a point of a curve has its own Delete and arrows
+			if (e.defaultPrevented || isField(e.target)) return;
+			const item = projectRef.current.emitters.find(({ id }) => id === projectRef.current.selectedId);
+			if ((e.metaKey || e.ctrlKey) && e.code === "KeyD") {
+				e.preventDefault();
+				if (item) copyEmitter(item);
+			}
+			if ((e.key === "Delete" || e.key === "Backspace") && item) deleteEmitter(item.id);
+			// a slider has its own arrows
+			if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && e.target.tagName !== "INPUT") goToTime(timeRef.current + FRAME_TIME * (e.shiftKey ? 10 : 1) * (e.key === "ArrowLeft" ? -1 : 1));
+		};
+		const onPaste = (e) => {
+			if (isField(e.target)) return;
+			const files = Array.from(e.clipboardData.files);
+			const text = e.clipboardData.getData("text");
+			if (files.length > 0) openFiles(files);
+			else if (text) {
+				try {
+					addFromText(text);
+				} catch (err) {
+					setErrorMsg("Paste failed: " + err.message);
+				}
+			}
 		};
 		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
+		window.addEventListener("paste", onPaste);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+			window.removeEventListener("paste", onPaste);
+		};
 	}, [active]);
 
 	useEffect(() => {
@@ -630,9 +970,16 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 			.then(() => {
 				loadingRef.current = false;
 				// something to look at on the first visit
-				if (projectRef.current.emitters.length === 0) showProject({ ...projectRef.current, emitters: [createEmitter(PRESETS[0].name, parseConfig(JSON.stringify(PRESETS[0].config), PRESETS[0].images))] });
+				if (projectRef.current.emitters.length === 0) {
+					const { name, images, config } = FIRST_PRESET;
+					const first = createEmitters([{ name, config: parseConfig(config, images) }], []);
+					showProject({ ...projectRef.current, emitters: first });
+					putRef.current = first;
+				}
 				if (!projectRef.current.selectedId) selectEmitter(projectRef.current.emitters[0].id);
+				markBefore();
 			});
+		getEffects().then(setEffects).catch((err) => setErrorMsg("The saved effects failed to load: " + err.message));
 	}, []);
 
 	useEffect(() => {
@@ -641,7 +988,7 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 			createZip(getUsedImages()).then(saveParticleZip).catch((err) => setErrorMsg("Autosave failed: " + err.message));
 		}, 500);
 		return () => clearTimeout(timer);
-	}, [emitters, motion, background]);
+	}, [emitters, motion, background, backdrop, frame]);
 
 	return (
 		<div
@@ -659,12 +1006,31 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 					<button style={styles.addButton} disabled={emitters.length === 0} onClick={copyGameConfig} title="Every emitter in the format the games keep (EmitterConfigV1 / V2)">{copied ? "Copied ✓" : "Copy for game"}</button>
 					<button style={styles.addButton} disabled={emitters.length === 0} onClick={addAllToScene} title="Puts all emitters into the Scene Constructor and updates the ones already there">Add all to scene</button>
 					<button style={styles.addButton} onClick={exportZip} title="Configs and images; the Scene Constructor can import this zip too">Export .zip</button>
-					<button style={styles.addButton} onClick={() => pickFiles(".zip,.json,image/*", openFiles)} title="A project .zip, an emitter .json (also from the old editor), images or a sheet (.json + image)">Open files…</button>
+					<button style={styles.addButton} onClick={() => pickFiles(".zip,.json,.ts,.js,image/*", openFiles)} title="A project .zip, an emitter .json (also from the old editor), a game's .ts file, images or a sheet (.json + image)">Open files…</button>
+					<button style={styles.addButton} onClick={pasteFromGame} title="Reads the emitters from the copied text: TypeScript of a game or JSON. Cmd/Ctrl + V works too">Paste from game</button>
+					<button style={{ ...styles.addButton, ...(isRecording ? { backgroundColor: "#f44336" } : {}) }} disabled={emitters.length === 0} onClick={recordVideo} title="Records what the canvas shows, without the handles: an effect with an end once, an endless one for 5 seconds">{isRecording ? "Stop video" : "Save video"}</button>
 				</div>
 				<div style={{ ...styles.fieldRow, opacity: 0.7 }}>Autosaved in this browser. Files can be dropped anywhere here</div>
+				<Fold name="Whole effect" isOpen={openGroups.includes("Whole effect")} onToggle={toggleGroup} styles={styles}>
+					{Object.entries(WHOLE_SLIDERS).map(([key, { text, title }]) => (
+						<label key={key} style={styles.fieldRow} title={`${title}. A double click brings it back`} onDoubleClick={() => changeWholeEffect({ [key]: 1 })}>
+							<span style={{ ...styles.fieldLabel, width: 60 * styles.uiScale }}>{text}</span>
+							<input type="range" style={{ flex: 1, minWidth: 0 }} min={-2} max={2} step={0.05} value={Math.log2(wholeValues[key])} disabled={emitters.length === 0} onChange={(e) => changeWholeEffect({ [key]: 2 ** Number(e.target.value) })} />
+							<span style={{ width: 36 * styles.uiScale, textAlign: "right" }}>{wholeValues[key].toFixed(2)}×</span>
+						</label>
+					))}
+					<label style={styles.fieldRow} title="Turns every color around the color wheel; white and colored images stay. A double click brings it back" onDoubleClick={() => changeWholeEffect({ hue: 0 })}>
+						<span style={{ ...styles.fieldLabel, width: 60 * styles.uiScale }}>Color</span>
+						<input type="range" style={{ flex: 1, minWidth: 0 }} min={-180} max={180} step={5} value={wholeValues.hue} disabled={emitters.length === 0} onChange={(e) => changeWholeEffect({ hue: Number(e.target.value) })} />
+						<span style={{ width: 36 * styles.uiScale, textAlign: "right" }}>{wholeValues.hue}°</span>
+					</label>
+				</Fold>
 				<div style={styles.queueHeader}>
 					<h3 style={{ ...styles.sectionHeader, marginBottom: 0 }}>Emitters</h3>
-					<button style={styles.queueClearButton} onClick={() => addEmitter("Emitter", createEmitterConfig())}>+ Add</button>
+					<span>
+						<button style={{ ...styles.queueClearButton, marginRight: "4px" }} disabled={emitters.length === 0} onClick={() => changeProject({ emitters: [], selectedId: null, motion: DEFAULT_MOTION }, true)} title="Starts from an empty canvas; undo brings everything back">Clear</button>
+						<button style={styles.queueClearButton} onClick={() => addEmitter("Emitter", createEmitterConfig())}>+ Add</button>
+					</span>
 				</div>
 				<div style={{ ...styles.bonesList, flex: "0 1 auto", minHeight: "60px", marginBottom: "8px" }}>
 					{emitters.toReversed().map((item) => (
@@ -677,32 +1043,36 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 							}}
 							onClick={() => selectEmitter(item.id)}
 						>
-							<span style={{ ...styles.layerName, opacity: item.visible ? 1 : 0.4 }}>{item.name}</span>
+							<span style={{ ...styles.layerName, opacity: isShown(item) ? 1 : 0.4 }} title={item.delay ? `${item.name}, starts after ${item.delay} s` : item.name}>{item.name}</span>
+							<button style={{ ...styles.queueClearButton, ...(item.id === soloId ? { background: "#6699FF", color: "#ffffff" } : {}) }} onClick={(e) => { e.stopPropagation(); setSoloId(item.id === soloId ? null : item.id); }} title="Show only this emitter, the others are hidden here for a while" aria-label={`Show only ${item.name}`} aria-pressed={item.id === soloId}>◉</button>
 							<button style={styles.queueClearButton} onClick={(e) => { e.stopPropagation(); changeEmitter(item.id, { visible: !item.visible }, true); }}>{item.visible ? "Hide" : "Show"}</button>
-							<button style={styles.queueClearButton} onClick={(e) => { e.stopPropagation(); addEmitter(item.name.replace(/ \d+$/, ""), structuredClone(item.config)); }} title="Copy this emitter" aria-label={`Copy ${item.name}`}>⧉</button>
+							<button style={styles.queueClearButton} onClick={(e) => { e.stopPropagation(); copyEmitter(item); }} title="Copy this emitter (Cmd/Ctrl + D copies the selected one)" aria-label={`Copy ${item.name}`}>⧉</button>
 							<button style={styles.queueClearButton} onClick={(e) => { e.stopPropagation(); moveEmitter(item.id, 1); }} title="Move forward">▲</button>
 							<button style={styles.queueClearButton} onClick={(e) => { e.stopPropagation(); moveEmitter(item.id, -1); }} title="Move back">▼</button>
 							<button style={styles.queueRemoveButton} onClick={(e) => { e.stopPropagation(); deleteEmitter(item.id); }} title="Delete" aria-label={`Delete ${item.name}`}>×</button>
 						</div>
 					))}
 				</div>
-				<h3 style={styles.sectionHeader}>Presets</h3>
-				<div style={{ ...styles.fieldRow, opacity: 0.7 }}>{selected ? "Changes the selected emitter; own images stay" : "Adds an emitter"}</div>
-				<div style={styles.bonesList}>
-					{GROUPS.map((group, i) => (
-						<details key={group.name} open={i === 0} style={styles.trackItem}>
-							<summary style={styles.foldHeader}>{group.name}</summary>
-							<div style={{ ...styles.addButtons, marginBottom: 0 }}>
-								{group.presets.map((preset) => <button key={preset.name} style={styles.addButton} title={preset.note} onClick={() => usePreset(preset)}>{preset.name}</button>)}
-							</div>
-						</details>
-					))}
-				</div>
+				<PresetPanel
+					groups={PRESET_LIST}
+					own={effects}
+					effectName={effectName || emitters[0]?.name || ""}
+					getPicture={getPicture}
+					onUse={usePreset}
+					onAdd={(preset) => usePreset(preset, true)}
+					onSave={saveOwnEffect}
+					onOpen={openOwnEffect}
+					onDelete={deleteOwnEffect}
+					onError={setErrorMsg}
+					openGroups={openGroups}
+					onToggle={toggleGroup}
+					styles={styles}
+				/>
 			</div>
 			<div style={styles.leftColumn}>
 				<div style={{ ...styles.dropZone, backgroundColor: background }}>
 					<div ref={pixiContainerRef} style={styles.pixiContainer} />
-					<div style={{ ...styles.sceneBar, left: 8 }}>
+					<div style={{ ...styles.sceneBar, left: 8, flexWrap: "wrap" }}>
 						<button style={styles.iconButton(false)} disabled={historyRef.current.past.length === 0} onClick={undo} title="Undo (Cmd/Ctrl + Z)" aria-label="Undo">↶</button>
 						<button style={styles.iconButton(false)} disabled={historyRef.current.future.length === 0} onClick={redo} title="Redo (Cmd/Ctrl + Shift + Z)" aria-label="Redo">↷</button>
 						<label style={styles.bonesCheckboxLabel} title="Moves the whole effect to show the trail it leaves. Only a preview: a game moves its emitters itself">
@@ -719,33 +1089,53 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 								<NumberInput value={motion.time} step={0.1} min={0.1} label="Time of one lap, s" style={styles.zoomValue} onChange={(time) => time >= 0.1 && setMotion({ time })} />
 							</label>
 						)}
+						<button style={styles.canvasButton(showBefore)} disabled={before?.emitters === emitters} aria-pressed={showBefore} onClick={() => setShowBefore(!showBefore)} title="Shows the effect as it was when it was opened, put from a preset or remembered">Before</button>
+						<button style={styles.canvasButton(false)} disabled={before?.emitters === emitters} onClick={markBefore} title="Compare with how the effect looks now">Remember</button>
 					</div>
-					<div ref={statsRef} style={{ ...styles.fpsCounter, left: "auto", right: 8 }} />
-					<div style={{ ...styles.canvasControls, flexWrap: "wrap" }}>
-						<button style={styles.canvasPauseButton} onClick={() => setPaused(!paused)} title={paused ? "Play (Space)" : "Pause (Space); changes are shown on the paused picture too"} aria-label={paused ? "Play" : "Pause"}>{paused ? "▶" : "❚❚"}</button>
-						<button style={styles.canvasPauseButton} onClick={restart} title="Start from the beginning" aria-label="Restart">⟲</button>
-						<label style={styles.bonesCheckboxLabel}>
-							Speed
-							<select style={styles.zoomValue} value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
-								{SPEEDS.map((value) => <option key={value} value={value}>{value}×</option>)}
+					<div style={styles.canvasBar}>
+						<div ref={statsRef} style={{ ...styles.fpsCounter, top: "auto", left: "auto", right: 0, bottom: "100%", marginBottom: 6, whiteSpace: "pre", textAlign: "right" }} />
+						<div style={{ ...styles.canvasRow, flexWrap: "nowrap" }}>
+							<button style={styles.canvasPauseButton} onClick={() => setPaused(!paused)} title={paused ? "Play (Space)" : "Pause (Space); changes are shown on the paused picture too"} aria-label={paused ? "Play" : "Pause"}>{paused ? "▶" : "❚❚"}</button>
+							<button style={styles.canvasPauseButton} onClick={restart} title="Start from the beginning" aria-label="Restart">⟲</button>
+							<button style={styles.canvasButton(false)} onClick={() => goToTime(timeRef.current - FRAME_TIME)} title="One frame back (←, with Shift ten)" aria-label="One frame back">◀</button>
+							<input ref={timeSliderRef} type="range" style={{ flex: 1, minWidth: 0, margin: 0 }} min={0} max={getTimelineLength(emitters)} step={0.01} defaultValue={0} onInput={(e) => goToTime(Number(e.target.value))} aria-label="Time of the effect" />
+							<button style={styles.canvasButton(false)} onClick={() => goToTime(timeRef.current + FRAME_TIME)} title="One frame forward (→, with Shift ten)" aria-label="One frame forward">▶</button>
+							<span ref={timeTextRef} style={{ ...styles.bonesCheckboxLabel, minWidth: 48 * styles.uiScale, justifyContent: "flex-end", fontFamily: "monospace", cursor: "default" }} />
+							<label style={styles.bonesCheckboxLabel} title="The effect starts with the same random numbers every time, so it is easier to compare changes">
+								<input type="checkbox" checked={isSame} onChange={(e) => setIsSame(e.target.checked)} />
+								Always the same
+							</label>
+						</div>
+						<div style={styles.canvasRow}>
+							<label style={styles.bonesCheckboxLabel}>
+								Speed
+								<select style={styles.zoomValue} value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+									{SPEEDS.map((value) => <option key={value} value={value}>{value}×</option>)}
+								</select>
+							</label>
+							<label style={styles.bonesCheckboxLabel}>
+								Zoom
+								{/* a value below the minimum is only the start of a longer number */}
+								<NumberInput value={Math.round(zoom * 100)} step={5} min={MIN_ZOOM * 100} label="Zoom, %" style={styles.zoomValue} onChange={(value) => value >= MIN_ZOOM * 100 && setZoomValue(value / 100)} />
+								%
+							</label>
+							<button style={{ ...styles.openFileButton, marginTop: 0 }} onClick={() => setView({ x: 0, y: 0, zoom: 1 })} title="1 scene unit is 1 pixel">100%</button>
+							<button style={{ ...styles.openFileButton, marginTop: 0 }} onClick={showGameScreen} title="Shows the whole game screen (the grey frame)">Game screen</button>
+							<select style={{ ...styles.zoomValue, width: "auto" }} value={frame} onChange={(e) => setFrame(e.target.value)} aria-label="Size of the game screen">
+								{Object.entries(FRAMES).map(([name, text]) => <option key={name} value={name}>{text}</option>)}
 							</select>
-						</label>
-						<label style={styles.bonesCheckboxLabel}>
-							Zoom
-							{/* a value below the minimum is only the start of a longer number */}
-							<NumberInput value={Math.round(zoom * 100)} step={5} min={MIN_ZOOM * 100} label="Zoom, %" style={styles.zoomValue} onChange={(value) => value >= MIN_ZOOM * 100 && setZoomValue(value / 100)} />
-							%
-						</label>
-						<button style={{ ...styles.openFileButton, marginTop: 0 }} onClick={() => setView({ x: 0, y: 0, zoom: 1 })} title="1 scene unit is 1 pixel">100%</button>
-						<button style={{ ...styles.openFileButton, marginTop: 0 }} onClick={showGameScreen} title="Shows the whole game screen, 1920 × 1080 (the grey frame)">Game screen</button>
-						<label style={styles.bonesCheckboxLabel}>
-							<input type="checkbox" checked={showHandles} onChange={(e) => setShowHandles(e.target.checked)} />
-							Handles
-						</label>
-						<label style={styles.bonesCheckboxLabel}>
-							Background
-							<input type="color" value={background} onChange={(e) => setBackground(e.target.value)} />
-						</label>
+							<label style={styles.bonesCheckboxLabel}>
+								<input type="checkbox" checked={showHandles} onChange={(e) => setShowHandles(e.target.checked)} />
+								Handles
+							</label>
+							<label style={styles.bonesCheckboxLabel}>
+								Background
+								<input type="color" value={background} onChange={(e) => setBackground(e.target.value)} />
+							</label>
+							{backdrop
+								? <button style={styles.canvasButton(true)} onClick={() => setBackdrop(null)} title={`Removes ${backdrop.name}`}>Picture ×</button>
+								: <button style={styles.canvasButton(false)} onClick={() => pickFiles("image/*", ([file]) => setBackdrop(file))} title="A screenshot of the game under the effect, fitted into the game screen">Picture…</button>}
+						</div>
 					</div>
 				</div>
 			</div>
@@ -756,9 +1146,12 @@ export default function ParticleEditor({ styles, active, actionsRef, onAddToScen
 						? (
 							<>
 								<Field label="Name" styles={styles}><input type="text" style={styles.fieldInput} value={selected.name} onChange={(e) => changeEmitter(selected.id, { name: e.target.value })} /></Field>
+								<NumberField label="Starts after, s" value={selected.delay || 0} step={0.05} min={0} onChange={(delay) => changeEmitter(selected.id, { delay })} title="For effects of several emitters: this one waits so long after the effect starts. The library has no such setting, so a game starts the emitter later itself" styles={styles} />
 								<EmitterPanel
 									name={selected.name}
 									config={selected.config}
+									delay={selected.delay}
+									others={emitters.filter((item) => item.id !== selected.id)}
 									isMoving={motion.type !== "none"}
 									styles={styles}
 									onChange={(config) => setCheckedConfig(selected.id, config)}

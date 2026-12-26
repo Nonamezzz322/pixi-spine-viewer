@@ -283,6 +283,11 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 			const dt = app.ticker.deltaMS / 1000;
 			motionTimeRef.current += dt;
 			for (const [id, emitter] of Object.entries(emittersRef.current)) {
+				// it starts later than the others
+				if (emitter.wait > 0) {
+					emitter.wait -= dt;
+					continue;
+				}
 				// an error here would stop the pixi ticker and freeze the whole scene
 				try {
 					placeEmitter(id, emitter);
@@ -883,7 +888,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 	};
 
 	// a broken config keeps the old emitter running and only shows the error
-	const setEmitterConfig = (id, config) => {
+	const setEmitterConfig = (id, config, delay = elementsRef.current.find((el) => el.id === id).delay) => {
 		let emitter;
 		try {
 			emitter = new Emitter(emitterPartsRef.current[id].particles, setConfigTextures(config, getEmitterTexture));
@@ -894,6 +899,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 		emittersRef.current[id]?.destroy();
 		emittersRef.current[id] = emitter;
 		emitter.emit = true;
+		emitter.wait = delay;
 		setErrorMsg("");
 		updateElement(id, { config });
 	};
@@ -906,6 +912,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 		container.addChild(particles, handle);
 		const emitter = new Emitter(particles, setConfigTextures(config, getEmitterTexture));
 		emitter.emit = true;
+		emitter.wait = props.delay;
 		const id = addElement("emitter", container, { config, ...props });
 		emittersRef.current[id] = emitter;
 		emitterPartsRef.current[id] = { particles, handle };
@@ -1043,7 +1050,7 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 				addEmitter(config, { ...changes, taken });
 				continue;
 			}
-			if (config) setEmitterConfig(el.id, config);
+			if (config) setEmitterConfig(el.id, config, taken.delay);
 			updateElement(el.id, { ...changes, taken });
 		}
 		saveSceneFiles([...images.values()]).catch((err) => setErrorMsg("The images are not kept for a reload: " + err.message));
@@ -1379,13 +1386,17 @@ export default function Constructor({ styles, active, actionsRef, onAddAllPartic
 					<NumberField label="Lap, s" value={motion.time} step={0.1} min={0.1} onChange={(time) => updateElement(el.id, { motion: { ...motion, time } })} styles={styles} />
 				</>
 			)}
+			<NumberField label="Starts after, s" value={el.delay || 0} step={0.05} min={0} onChange={(delay) => updateElement(el.id, { delay })} title="Restart shows it. The library has no such setting, so a game starts the emitter later itself" styles={styles} />
 			<div style={{ display: "flex", gap: "4px", marginBottom: "6px" }}>
 				<button style={styles.queueClearButton} onClick={() => setEmitterConfig(el.id, el.config)}>Restart</button>
+				<button style={styles.queueClearButton} onClick={() => { for (const item of elements) if (item.type === "emitter") setEmitterConfig(item.id, item.config); }} title="Starts all emitters of the scene together">Restart all</button>
 				<button style={styles.queueClearButton} onClick={() => { emittersRef.current[el.id].emit = false; }}>Stop</button>
 			</div>
 			<EmitterPanel
 				name={el.name}
 				config={el.config}
+				delay={el.delay}
+				others={elements.filter((item) => item.type === "emitter" && item.id !== el.id)}
 				isMoving={motion.type !== "none"}
 				styles={styles}
 				onChange={(config) => setEmitterConfig(el.id, config)}

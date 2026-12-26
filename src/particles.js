@@ -1,4 +1,5 @@
 import { upgradeConfig } from "@pixi/particle-emitter";
+import { getEdgeMiddle } from "./polygon.js";
 
 // Work with @pixi/particle-emitter configs (the current format, with a "behaviors" list).
 // Functions that take a config and a value change the given config, so callers pass a copy.
@@ -62,21 +63,25 @@ export const fixLists = (config) => {
 	return copy;
 };
 
-// a copy for the emitter with textures in place of their names
-export const setConfigTextures = (config, getTexture) => {
-	const copy = fixLists(config);
-	for (const { config: part } of copy.behaviors) {
+const changeTextures = (config, getTexture) => {
+	for (const { config: part } of config.behaviors) {
 		for (const item of [part, part?.anim, ...(part?.anims || [])]) {
 			if (typeof item?.texture === "string") item.texture = getTexture(item.texture);
 			if (item?.textures) item.textures = item.textures.map((texture) => (typeof texture === "string" ? getTexture(texture) : { ...texture, texture: getTexture(texture.texture) }));
 		}
 	}
-	return copy;
+	return config;
 };
 
-// reads any emitter JSON; configs of the old Pixi Particles Editor and of the games have no behaviors list and get the given textures
-export const parseConfig = (text, textures) => {
-	const { emit, autoUpdate, ...parsed } = JSON.parse(text);
+// a copy for the emitter with textures in place of their names
+export const setConfigTextures = (config, getTexture) => changeTextures(fixLists(config), getTexture);
+
+// names: new names of images by the old ones
+export const renameTextures = (config, names) => changeTextures(structuredClone(config), (name) => names[name] ?? name);
+
+// takes any emitter config; configs of the old Pixi Particles Editor and of the games have no behaviors list and get the given textures
+export const parseConfig = (value, textures) => {
+	const { emit, autoUpdate, ...parsed } = typeof value === "string" ? JSON.parse(value) : value;
 	if (!parsed.lifetime) throw new Error("this is not an emitter config");
 	// the copy drops the undefined fields upgradeConfig leaves
 	const config = JSON.parse(JSON.stringify(upgradeConfig(parsed, textures)));
@@ -151,12 +156,17 @@ export const setRate = (config, rate) => {
 	config.frequency = round((config.particlesPerWave || 1) / rate, 6);
 };
 
-export const getEmissionProblem = (config) => {
+// how many particles live at the same time when the limit does not stop them
+export const getNeededCount = (config) => {
 	const mode = getEmitMode(config);
-	if (mode === "time" && getWaveCount(config) === 0) return "Nothing comes out in such a short time: make the time or the number per second bigger";
 	const life = (config.lifetime.min + config.lifetime.max) / 2;
 	const time = mode === "time" ? Math.min(life, config.emitterLifetime) : life;
-	const needed = mode === "once" ? config.particlesPerWave : Math.round(getRate(config) * time);
+	return mode === "once" ? config.particlesPerWave || 1 : Math.round(getRate(config) * time);
+};
+
+export const getEmissionProblem = (config) => {
+	if (getEmitMode(config) === "time" && getWaveCount(config) === 0) return "Nothing comes out in such a short time: make the time or the number per second bigger";
+	const needed = getNeededCount(config);
 	return needed > config.maxParticles ? `The limit cuts the effect: about ${needed} particles live at the same time` : "";
 };
 
@@ -169,7 +179,9 @@ const SHAPES = {
 	point: () => ({ type: "spawnPoint", config: {} }),
 	torus: () => ({ type: "spawnShape", config: { type: "torus", data: { x: 0, y: 0, radius: 100, innerRadius: 0, affectRotation: false } } }),
 	rect: () => ({ type: "spawnShape", config: { type: "rect", data: { x: -100, y: -50, w: 200, h: 100 } } }),
-	burst: () => ({ type: "spawnBurst", config: { start: 0, spacing: 30, distance: 0 } })
+	burst: () => ({ type: "spawnBurst", config: { start: 0, spacing: 30, distance: 0 } }),
+	// a closed line has its first point again at the end
+	polygonalChain: () => ({ type: "spawnShape", config: { type: "polygonalChain", data: [[-120, -120], [120, -120], [120, 120], [-120, 120], [-120, -120]].map(([x, y]) => ({ x, y })) } })
 };
 
 export const getShape = (config) => {
@@ -186,6 +198,37 @@ export const getShapeData = (config) => {
 export const setShape = (config, name) => {
 	const { type, config: value } = SHAPES[name]();
 	setBehavior(config, SPAWN_TYPES, type, value);
+};
+
+// ---- a line particles start along
+
+// null when the shape is not a line or has several lines
+export const getLine = (config) => {
+	const data = getShape(config) === "polygonalChain" ? getShapeData(config) : null;
+	return Array.isArray(data) && data.length > 1 && !Array.isArray(data[0]) ? data : null;
+};
+
+export const isLineClosed = (points) => points.length > 3 && points[0].x === points.at(-1).x && points[0].y === points.at(-1).y;
+
+export const setLineClosed = (points, isClosed) => {
+	if (isClosed === isLineClosed(points)) return;
+	if (isClosed) points.push({ ...points[0] });
+	else points.pop();
+};
+
+export const setLinePoint = (points, index, { x, y }) => {
+	const isEnd = index === 0 && isLineClosed(points);
+	points[index] = { x, y };
+	if (isEnd) points[points.length - 1] = { x, y };
+};
+
+// a line needs two points, a closed one three
+export const deleteLinePoint = (points, index) => {
+	const isClosed = isLineClosed(points);
+	if (points.length <= (isClosed ? 4 : 2)) return;
+	if (isClosed) points.pop();
+	points.splice(index, 1);
+	if (isClosed) points.push({ ...points[0] });
 };
 
 // a rectangle grows from its own centre
@@ -210,6 +253,7 @@ export const setMove = (config, type) => {
 	if (type === "moveSpeed") config.behaviors.push({ type, config: { speed: createList(max, round(max / 4)), minMult: max ? round(min / max) : 1 } });
 	if (type === "moveSpeedStatic") config.behaviors.push({ type, config: { min, max } });
 	if (type === "moveAcceleration") config.behaviors.push({ type, config: { accel: { x: 0, y: 500 }, minStart: min, maxStart: max, rotate: true, maxSpeed: 0 } });
+	if (type === "fly") setFly(config, { x: 600, y: -300, bend: -150, speedUp: 0.5 });
 	setTurn(config, turn);
 };
 
@@ -227,6 +271,44 @@ export const setDirection = (config, { angle, spread }) => {
 	const behavior = findBehavior(config, DIRECTION_TYPES);
 	if (behavior?.type === "rotation") Object.assign(behavior.config, { minStart: min, maxStart: max });
 	else setBehavior(config, DIRECTION_TYPES, "rotationStatic", { min, max });
+};
+
+// ---- a flight to a point
+
+const FLY_PATH = /^(-?[\d.]+)\*x\*\(([\d.]+)-x\)$/;
+
+// The library moves particles along a path y = f(x) turned by their start angle. An arc to a point is such a path when all
+// particles live the same time and their middle speed takes them the whole way. x, y: the point, bend: how far the middle
+// of the way is from the straight line, speedUp: from -1 (fast, then slow) to 1. null for the other movements.
+export const getFly = (config) => {
+	const { path, speed } = findBehavior(config, ["movePath"])?.config || {};
+	const [, curve, way] = String(path).match(FLY_PATH) || [];
+	if (!way || !speed?.list) return null;
+	const angle = getDirection(config).angle * RADIANS;
+	const [first, last] = [speed.list[0].value, speed.list.at(-1).value];
+	return { x: Math.round(Math.cos(angle) * way), y: Math.round(Math.sin(angle) * way), bend: Math.round((curve * way * way) / 4), speedUp: round((last - first) / (last + first), 2) };
+};
+
+export const setFly = (config, { x, y, bend, speedUp }) => {
+	const way = round(Math.max(1, Math.hypot(x, y)));
+	const life = config.lifetime.max;
+	const [first, last] = [1 - speedUp, 1 + speedUp].map((part) => round((way / life) * part));
+	config.lifetime = { min: life, max: life };
+	setBehavior(config, MOVE_TYPES, "movePath", {
+		// the library does not read numbers like 1e-7
+		path: `${((4 * bend) / (way * way)).toFixed(9)}*x*(${way}-x)`,
+		// two equal points would be made one, and the library fails on a list of one
+		speed: first === last ? { list: [0, 0.5, 1].map((time) => ({ value: first, time })) } : createList(first, last),
+		minMult: 1
+	});
+	setDirection(config, { angle: Math.atan2(y, x) / RADIANS, spread: 0 });
+};
+
+// a change of the life must not move the point where the particles land
+export const keepFly = (config, change) => {
+	const fly = getFly(config);
+	change(config);
+	if (fly) setFly(config, fly);
 };
 
 // how the image itself is turned: along its way, spinning or always upright
@@ -252,7 +334,7 @@ export const setTurn = (config, turn) => {
 
 // ---- values over life
 
-const toRgb = (color) => [0, 2, 4].map((i) => parseInt(color.replace("#", "").slice(-6).substr(i, 2), 16));
+export const toRgb = (color) => [0, 2, 4].map((i) => parseInt(color.replace("#", "").slice(-6).substr(i, 2), 16));
 export const toColor = (value) => `#${toRgb(String(value)).map((part) => part.toString(16).padStart(2, "0")).join("")}`;
 
 // the value between two points, for numbers and colors
@@ -265,6 +347,9 @@ export const getListValue = (list, time) => {
 	const to = toRgb(b.value);
 	return toColor(toRgb(a.value).map((from, i) => Math.round(from + (to[i] - from) * part).toString(16).padStart(2, "0")).join(""));
 };
+
+// a color curve with even steps
+export const setColors = (config, colors) => setBehavior(config, ["color", "colorStatic"], "color", { color: { list: colors.map((value, i) => ({ value, time: round(i / (colors.length - 1)) })) } });
 
 const LIFE_START = { alpha: 1, scale: 1, color: "#ffffff" };
 
@@ -291,6 +376,31 @@ export const setCurveUse = (config, key, useCurve) => {
 	setFixedValue(config, key, key === "scale" ? { min: round(start * minMult), max: start } : start);
 };
 
+// ---- parts of an emitter that can be taken from another one
+
+const EMISSION_KEYS = ["lifetime", "frequency", "spawnChance", "particlesPerWave", "emitterLifetime", "maxParticles"];
+export const PARTS = {
+	color: { text: "Color and blend", types: ["color", "colorStatic", "blendMode"] },
+	size: { text: "Size and alpha", types: ["scale", "scaleStatic", "alpha", "alphaStatic"] },
+	movement: { text: "Movement", types: [...MOVE_TYPES, ...DIRECTION_TYPES, "noRotation"] },
+	area: { text: "Start area", types: SPAWN_TYPES },
+	emission: { text: "Emission", types: [] },
+	images: { text: "Images", types: TEXTURE_TYPES }
+};
+
+export const takePart = (config, from, part) => {
+	const { types } = PARTS[part];
+	const taken = structuredClone(from);
+	keepFly(config, () => {
+		if (part === "emission") for (const key of EMISSION_KEYS) config[key] = taken[key];
+	});
+	removeBehaviors(config, types);
+	config.behaviors.push(...taken.behaviors.filter(({ type }) => types.includes(type)));
+	// the speed of a flight is made for the life of its own emitter
+	const fly = part === "movement" && getFly(from);
+	if (fly) setFly(config, fly);
+};
+
 // ---- handles on the canvas; unit is how many scene units one screen pixel is
 
 const DIRECTION_DISTANCE = 90;
@@ -299,7 +409,7 @@ const SPREAD_DISTANCE = 60;
 export const getHandles = (config, unit) => {
 	const { x, y } = config.pos;
 	const handles = [{ name: "move", x, y }];
-	const add = (name, dx, dy) => handles.push({ name, x: x + dx, y: y + dy });
+	const add = (name, dx, dy, index) => handles.push({ name, x: x + dx, y: y + dy, ...(index === undefined ? {} : { index }) });
 	const shape = getShape(config);
 	const data = getShapeData(config);
 	if (shape === "torus") {
@@ -307,7 +417,20 @@ export const getHandles = (config, unit) => {
 		if (data.innerRadius) add("innerRadius", data.x - data.innerRadius, data.y);
 	}
 	if (shape === "rect") add("size", data.x + data.w, data.y + data.h);
-	if (getMove(config) !== "none") {
+	const line = getLine(config);
+	if (line) {
+		for (let i = 0; i < line.length - 1; i++) {
+			const { x: middleX, y: middleY } = getEdgeMiddle(line, i);
+			add("edge", middleX, middleY, i);
+		}
+		line.forEach((point, i) => (i < line.length - 1 || !isLineClosed(line)) && add("point", point.x, point.y, i));
+	}
+	const fly = getFly(config);
+	if (fly) {
+		const middle = getFlyPlace(fly, 0.5);
+		add("bend", middle.x, middle.y);
+		add("target", fly.x, fly.y);
+	} else if (getMove(config) !== "none") {
 		const { angle, spread } = getDirection(config);
 		const addTurned = (name, degrees, distance) => add(name, Math.cos(degrees * RADIANS) * distance * unit, Math.sin(degrees * RADIANS) * distance * unit);
 		addTurned("spread", angle + spread / 2, SPREAD_DISTANCE);
@@ -316,13 +439,24 @@ export const getHandles = (config, unit) => {
 	return handles;
 };
 
-export const moveHandle = (config, name, point) => {
+// part: 0 is the start of the flight, 1 is its end
+export const getFlyPlace = ({ x, y, bend }, part) => {
+	const way = Math.max(1, Math.hypot(x, y));
+	const height = 4 * bend * part * (1 - part);
+	return { x: x * part - (y / way) * height, y: y * part + (x / way) * height };
+};
+
+export const moveHandle = (config, name, point, index) => {
 	const dx = point.x - config.pos.x;
 	const dy = point.y - config.pos.y;
 	const { angle, spread } = getDirection(config);
 	const pointAngle = Math.round(Math.atan2(dy, dx) / RADIANS);
 	const data = getShapeData(config);
+	const fly = getFly(config);
 	if (name === "move") config.pos = { x: Math.round(point.x), y: Math.round(point.y) };
+	if (name === "point") setLinePoint(data, index, { x: Math.round(dx), y: Math.round(dy) });
+	if (name === "target") setFly(config, { ...fly, x: Math.round(dx), y: Math.round(dy) });
+	if (name === "bend") setFly(config, { ...fly, bend: Math.round((fly.x * dy - fly.y * dx) / Math.max(1, Math.hypot(fly.x, fly.y))) });
 	if (name === "direction") setDirection(config, { angle: (pointAngle + 360) % 360, spread });
 	if (name === "spread") {
 		// the shorter way round between the two angles

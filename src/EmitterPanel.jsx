@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import CurveEditor from "./CurveEditor";
 import { Field, JsonBox, NumberField } from "./fields";
 import { TRAIL_NOTE, getEmitterConfig } from "./gameConfig";
@@ -6,9 +6,11 @@ import { BUILT_IN_IMAGES, TextureImage } from "./particleImages";
 import { COIN_FRAMES, CONFETTI_IMAGES, GEM_IMAGES, LEAF_IMAGES } from "./particlePresets";
 import { loadCoinFrames } from "./presets";
 import {
-	DEFAULT_PARTICLE, findBehavior, fixLists, getDirection, getEmissionProblem, getEmitMode, getFixedValue, getMove, getRate, getShape, getShapeData, getTextureNames, getTextureUse, getTurn,
-	parseConfig, removeBehaviors, setCurveUse, setDirection, setEmitMode, setFixedValue, setMove, setRate, setRectSize, setShape, setTextures, setTurn, toColor
+	DEFAULT_PARTICLE, PARTS, findBehavior, fixLists, getDirection, getEmissionProblem, getEmitMode, getFixedValue, getFly, getLine, getMove, getRate, getShape, getShapeData, getTextureNames, getTextureUse, getTurn,
+	isLineClosed, keepFly, parseConfig, removeBehaviors, setColors, setCurveUse, setDirection, setEmitMode, setFixedValue, setFly, setLineClosed, setMove, setRate, setRectSize, setShape, setTextures, setTurn,
+	takePart, toColor
 } from "./particles";
+import { readEmitters } from "./readConfig";
 
 const LIFE_VALUES = [
 	{ key: "scale", label: "Size", step: 0.05 },
@@ -16,9 +18,22 @@ const LIFE_VALUES = [
 	{ key: "color", label: "Color" }
 ];
 
+const PALETTES = {
+	Gold: ["#ffffff", "#ffe27a", "#ff9a1f"],
+	Fire: ["#fff0a0", "#ff9a1f", "#e0300a", "#401008"],
+	Ice: ["#ffffff", "#8fdcff", "#2a6aff"],
+	Magic: ["#ffffff", "#e07aff", "#5a2aff"],
+	Poison: ["#f0ff7a", "#6ae81a", "#0a4a1a"],
+	Love: ["#ffd0e0", "#ff6a9a", "#d81a4a"],
+	Rainbow: ["#ff4a4a", "#ffd23a", "#4aff6a", "#3ac8ff", "#b04aff"],
+	White: ["#ffffff", "#ffffff"]
+};
+// a coin has 30 frames; this many images are shown until the user asks for all
+const SHORT_COUNT = 10;
+
 // Every setting of one emitter, for the particle editor and for an emitter in the scene.
-// onChange gets a new config; getTexture gives a texture by its name, or nothing when it is not loaded.
-export default function EmitterPanel({ name, config, isMoving, styles, onChange, onPickImages, getTexture, onError }) {
+// onChange gets a new config; getTexture gives a texture by its name, or nothing when it is not loaded; others are the emitters a part can be taken from.
+export default function EmitterPanel({ name, config, delay, others, isMoving, styles, onChange, onPickImages, getTexture, onError }) {
 	const edit = (change) => {
 		const next = structuredClone(config);
 		change(next);
@@ -49,6 +64,7 @@ export default function EmitterPanel({ name, config, isMoving, styles, onChange,
 		</details>
 	);
 
+	const [showAll, setShowAll] = useState(false);
 	const names = getTextureNames(config);
 	const use = getTextureUse(config);
 	const animation = get("animatedSingle")?.anim;
@@ -56,7 +72,9 @@ export default function EmitterPanel({ name, config, isMoving, styles, onChange,
 	const emissionProblem = getEmissionProblem(config);
 	const shape = getShape(config);
 	const shapeData = getShapeData(config);
-	const move = getMove(config);
+	const line = getLine(config);
+	const fly = getFly(config);
+	const move = fly ? "fly" : getMove(config);
 	const gravity = get("moveAcceleration");
 	const direction = getDirection(config);
 	const turn = getTurn(config);
@@ -66,7 +84,8 @@ export default function EmitterPanel({ name, config, isMoving, styles, onChange,
 
 	const applyJson = (text) => {
 		try {
-			onChange(parseConfig(text, names?.length ? names : [DEFAULT_PARTICLE]));
+			const [found] = readEmitters(text);
+			onChange(parseConfig(found.config, found.images || (names?.length ? names : [DEFAULT_PARTICLE])));
 		} catch (err) {
 			onError("JSON error: " + err.message);
 		}
@@ -77,7 +96,7 @@ export default function EmitterPanel({ name, config, isMoving, styles, onChange,
 			{names
 				? (
 					<div style={{ ...styles.glyphGrid, maxHeight: "190px", overflowY: "auto" }}>
-						{names.map((item, i) => {
+						{names.slice(0, showAll ? undefined : SHORT_COUNT).map((item, i) => {
 							const texture = getTexture(item);
 							return (
 								<div key={item + i} style={{ ...styles.glyphCell, ...(texture ? {} : { border: "1px solid #f44336" }) }} title={texture ? item : `${item} is not loaded: add an image with this name`}>
@@ -89,6 +108,7 @@ export default function EmitterPanel({ name, config, isMoving, styles, onChange,
 					</div>
 				)
 				: <div style={styles.fieldRow}>Several animations or repeated frames: edit them in JSON</div>}
+			{names?.length > SHORT_COUNT && <button style={{ ...styles.queueClearButton, marginBottom: "6px" }} onClick={() => setShowAll(!showAll)}>{showAll ? "Show less" : `Show all ${names.length} images`}</button>}
 			<div style={{ display: "flex", gap: "4px", flexWrap: "wrap", alignItems: "center", marginBottom: "6px" }}>
 				<button style={styles.queueClearButton} onClick={onPickImages} title="Own images; the first ones replace the built-in image">Add images…</button>
 				{BUILT_IN_IMAGES.filter((item) => ![...CONFETTI_IMAGES, ...LEAF_IMAGES, ...GEM_IMAGES].includes(item)).map((item) => (
@@ -127,7 +147,9 @@ export default function EmitterPanel({ name, config, isMoving, styles, onChange,
 				if (emitMode === "once") c.maxParticles = Math.max(c.maxParticles, c.particlesPerWave);
 				else setRate(c, rate);
 			}, { min: 1, title: emitMode === "once" ? "How many particles the burst has" : "How many particles come out together; the number per second stays" })}
-			{number("Life, s", [config.lifetime.min, config.lifetime.max], (c, [min, max]) => { c.lifetime = { min, max }; }, { step: 0.1, min: 0.01, title: "Each particle lives a random time from the first number to the second" })}
+			{fly
+				? number("Life, s", config.lifetime.max, (c, v) => keepFly(c, () => { c.lifetime = { min: v, max: v }; }), { step: 0.1, min: 0.01, title: "The time of the flight, the same for all particles" })
+				: number("Life, s", [config.lifetime.min, config.lifetime.max], (c, [min, max]) => { c.lifetime = { min, max }; }, { step: 0.1, min: 0.01, title: "Each particle lives a random time from the first number to the second" })}
 			{number("Limit", config.maxParticles, (c, v) => { c.maxParticles = Math.round(v); }, { step: 10, min: 1, title: "The most particles that can live at the same time" })}
 			{number("Chance", config.spawnChance ?? 1, (c, v) => { c.spawnChance = Math.min(1, v); }, { step: 0.05, min: 0.01, title: "1: every particle comes out, 0.5: about half of them" })}
 			{emissionProblem && <div style={styles.errorText}>{emissionProblem}</div>}
@@ -141,8 +163,14 @@ export default function EmitterPanel({ name, config, isMoving, styles, onChange,
 				torus: "Circle or ring",
 				rect: "Rectangle",
 				burst: "Even circle (equal angles)",
-				...(shape === "polygonalChain" ? { polygonalChain: "Polygon (edit in JSON)" } : {})
-			}, (c, value) => value !== "polygonalChain" && setShape(c, value))}
+				polygonalChain: shape === "polygonalChain" && !line ? "Several lines (edit in JSON)" : "Line or frame"
+			}, (c, value) => value !== shape && setShape(c, value))}
+			{line && (
+				<>
+					{checkbox("Closed", isLineClosed(line), (c, on) => setLineClosed(getLine(c), on), "The last point is joined with the first one, like a frame around a symbol")}
+					<div style={styles.fieldRow}>On the canvas: drag the points, click between two points to add one, double-click a point to delete it</div>
+				</>
+			)}
 			{shape === "torus" && (
 				<>
 					{number("Radius", shapeData.radius, (c, v) => { getShapeData(c).radius = v; }, { step: 5, min: 0 })}
@@ -179,9 +207,17 @@ export default function EmitterPanel({ name, config, isMoving, styles, onChange,
 				moveSpeed: "Speed changes over life",
 				moveSpeedStatic: "Same speed",
 				moveAcceleration: "Gravity",
+				fly: "Flight to a point",
 				none: "None",
 				...(move === "movePath" ? { movePath: "Path (edit in JSON)" } : {})
 			}, (c, value) => value !== "movePath" && setMove(c, value))}
+			{fly && (
+				<>
+					{number("Point X, Y", [fly.x, fly.y], (c, [x, y]) => setFly(c, { ...fly, x, y }), { step: 10, title: "Where the particles land, from the place they start at" })}
+					{number("Bend", fly.bend, (c, bend) => setFly(c, { ...fly, bend }), { step: 10, title: "How far the middle of the way is from the straight line, to the right side of the flight; below 0 to the left" })}
+					{number("Speed up", fly.speedUp, (c, v) => setFly(c, { ...fly, speedUp: Math.min(1, v) }), { step: 0.05, min: -1, title: "1: starts slow and ends fast, 0: the same speed, -1: starts fast and ends slow" })}
+				</>
+			)}
 			{move === "moveSpeed" && (
 				<>
 					{renderCurve({ key: "speed", label: "Speed", step: 10 }, "moveSpeed")}
@@ -196,8 +232,8 @@ export default function EmitterPanel({ name, config, isMoving, styles, onChange,
 					{number("Top speed", gravity.maxSpeed || 0, (c, v) => { findBehavior(c, [move]).config.maxSpeed = v; }, { step: 50, min: 0, title: "0: no limit" })}
 				</>
 			)}
-			{number("Direction, °", direction.angle, (c, angle) => setDirection(c, { ...direction, angle }), { step: 5, title: "0 right, 90 down, 180 left, 270 up" })}
-			{number("Spread, °", direction.spread, (c, spread) => setDirection(c, { ...direction, spread }), { step: 5, min: 0, title: "0: all fly one way, 360: to every side" })}
+			{!fly && number("Direction, °", direction.angle, (c, angle) => setDirection(c, { ...direction, angle }), { step: 5, title: "0 right, 90 down, 180 left, 270 up" })}
+			{!fly && number("Spread, °", direction.spread, (c, spread) => setDirection(c, { ...direction, spread }), { step: 5, min: 0, title: "0: all fly one way, 360: to every side" })}
 			{select("Images", turn, { along: "Turned along the way", spin: "Spin", upright: "Always upright" }, setTurn)}
 			{turn === "spin" && (
 				<>
@@ -219,6 +255,13 @@ export default function EmitterPanel({ name, config, isMoving, styles, onChange,
 					{checkbox("Changes over life", hasCurve, (c, on) => setCurveUse(c, key, on))}
 				</div>
 				{hasCurve && renderCurve(item)}
+				{key === "color" && (
+					<div style={{ ...styles.fieldRow, flexWrap: "wrap" }}>
+						{Object.entries(PALETTES).map(([title, colors]) => (
+							<button key={title} style={{ ...styles.palette, backgroundImage: `linear-gradient(to right, ${colors.join(", ")})` }} onClick={() => edit((c) => setColors(c, colors))} title={title} aria-label={`Colors: ${title}`} />
+						))}
+					</div>
+				)}
 				{hasCurve && key === "scale" && number("Smallest, ×", get("scale").minMult ?? 1, (c, v) => { findBehavior(c, ["scale"]).config.minMult = Math.min(1, v); }, { step: 0.05, min: 0, title: "Each particle multiplies the size by a random number from this one to 1" })}
 				{!hasCurve && key === "scale" && number("Size, ×", [value.min, value.max], (c, [min, max]) => setFixedValue(c, key, { min, max }), { step: 0.05, title: "A random size from the first number to the second" })}
 				{!hasCurve && key === "alpha" && number("Alpha", value, (c, v) => setFixedValue(c, key, Math.min(1, v)), { step: 0.05, min: 0 })}
@@ -231,10 +274,22 @@ export default function EmitterPanel({ name, config, isMoving, styles, onChange,
 		);
 	};
 
-	const gameConfig = (isMoving ? TRAIL_NOTE + "\n" : "") + getEmitterConfig(name, config);
+	const gameConfig = (isMoving ? TRAIL_NOTE + "\n" : "") + getEmitterConfig(name, config, delay);
 	return (
 		<>
 			<div style={{ ...styles.fieldRow, opacity: 0.7 }}>Drag a setting's name left or right to change its number (Shift: 10 times faster)</div>
+			{others.length > 0 && (
+				<Field label="Take from" styles={styles}>
+					<select style={styles.fieldInput} value="" onChange={(e) => { const [id, part] = e.target.value.split("|"); edit((c) => takePart(c, others.find((item) => String(item.id) === id).config, part)); }} title="Copies one part of another emitter into this one">
+						<option value="" disabled>another emitter: color, movement…</option>
+						{others.map((item) => (
+							<optgroup key={item.id} label={item.name}>
+								{Object.entries(PARTS).map(([part, { text }]) => <option key={part} value={`${item.id}|${part}`}>{text}</option>)}
+							</optgroup>
+						))}
+					</select>
+				</Field>
+			)}
 			{section("Images", renderImages())}
 			{section("Emission", renderEmission())}
 			{section("Start area", renderShape())}
@@ -255,7 +310,7 @@ export default function EmitterPanel({ name, config, isMoving, styles, onChange,
 					<button style={{ ...styles.queueClearButton, marginTop: "4px" }} onClick={() => navigator.clipboard.writeText(gameConfig).catch((err) => onError("Copy failed: " + err.message))}>Copy game config</button>
 				</>
 			), false)}
-			{section("JSON (configs of the old editor work too)", <JsonBox value={JSON.stringify(fixLists(config), null, 2)} onApply={applyJson} styles={styles} rows={14} />, false)}
+			{section("JSON (code of a game and of the old editor works too)", <JsonBox value={JSON.stringify(fixLists(config), null, 2)} onApply={applyJson} styles={styles} rows={14} />, false)}
 		</>
 	);
 }

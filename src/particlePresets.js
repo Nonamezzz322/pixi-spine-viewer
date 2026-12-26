@@ -5,6 +5,7 @@ const between = (min, max = min) => ({ min, max });
 const circle = (r) => ({ spawnType: "circle", spawnCircle: { x: 0, y: 0, r } });
 // particles leave a ring straight out from its centre, startRotation is added to that
 const ring = (r, minR = r) => ({ spawnType: "ring", spawnCircle: { x: 0, y: 0, r, minR } });
+const line = (...points) => ({ spawnType: "polygonalChain", spawnPolygon: points.map(([x, y]) => ({ x, y })) });
 const rect = (w, h) => ({ spawnType: "rect", spawnRect: { x: -w / 2, y: -h / 2, w, h } });
 
 const ENDLESS = { emitterLifetime: -1, maxParticles: 500, addAtBack: false, noRotation: false, pos: { x: 0, y: 0 }, blendMode: "add", spawnType: "point" };
@@ -763,6 +764,41 @@ const WIN_PRESETS = [
 			frequency: 0.05,
 			pos: { x: 0, y: -640 }
 		}
+	},
+	{
+		name: "Symbol frame",
+		images: "star",
+		config: {
+			...ENDLESS,
+			...line([-120, -120], [120, -120], [120, 120], [-120, 120], [-120, -120]),
+			alpha: list([0, 0], [0.3, 1], [1, 0]),
+			scale: list([0, 0.2], [0.4, 1], [1, 0.1]),
+			minimumScaleMultiplier: 0.3,
+			color: list([0, "#ffffff"], [0.5, "#ffe27a"], [1, "#ff9a1f"]),
+			speed: list([0, 30]),
+			minimumSpeedMultiplier: 0.2,
+			startRotation: EVERY_SIDE,
+			rotationSpeed: between(-120, 120),
+			lifetime: between(0.4, 0.9),
+			frequency: 0.008
+		}
+	},
+	{
+		name: "Win line",
+		images: "particle",
+		config: {
+			...ENDLESS,
+			...line([-700, 0], [-350, -180], [0, 0], [350, 180], [700, 0]),
+			alpha: list([0, 0], [0.3, 0.9], [1, 0]),
+			scale: list([0, 0.4], [0.3, 1.2], [1, 0.2]),
+			minimumScaleMultiplier: 0.3,
+			color: list([0, "#ffffff"], [0.4, "#7ae0ff"], [1, "#2a5aff"]),
+			speed: list([0, 40]),
+			minimumSpeedMultiplier: 0.2,
+			startRotation: EVERY_SIDE,
+			lifetime: between(0.4, 0.9),
+			frequency: 0.003
+		}
 	}
 ];
 
@@ -1349,6 +1385,24 @@ const COIN_PRESETS = [
 			noRotation: true,
 			lifetime: between(0.85, 0.95),
 			frequency: 0.03
+		}
+	},
+	{
+		name: "Coins to counter",
+		images: COIN_FLIP,
+		config: {
+			...ENDLESS,
+			...circle(60),
+			blendMode: "normal",
+			alpha: list([0, 0], [0.1, 1], [0.95, 1], [1, 0]),
+			scale: list([0, 0.7], [1, 0.35]),
+			// an arc to the point 640, -430: its length is 771, its middle is 200 above the straight line
+			speed: list([0, 342.7], [1, 1370.7]),
+			extraData: { path: "-0.001345696*x*(771.038-x)" },
+			startRotation: between(-33.897),
+			noRotation: true,
+			lifetime: between(0.9),
+			frequency: 0.07
 		}
 	}
 ];

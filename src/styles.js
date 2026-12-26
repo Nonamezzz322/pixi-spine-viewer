@@ -519,6 +519,80 @@ export const getStyles = (theme, uiScale = 1) => {
 			cursor: "pointer",
 			fontSize: `${scaleFactor * 13}px`
 		},
+		presetGrid: {
+			display: "grid",
+			gridTemplateColumns: "1fr 1fr",
+			gap: `${scaleFactor * 6}px`
+		},
+		presetTile: {
+			position: "relative",
+			minWidth: 0
+		},
+		presetButton: {
+			display: "block",
+			width: "100%",
+			padding: 0,
+			border: `1px solid ${currentTheme.inputBorder}`,
+			borderRadius: `${scaleFactor * 4}px`,
+			overflow: "hidden",
+			background: "none",
+			color: currentTheme.sidebarText,
+			cursor: "pointer"
+		},
+		presetPicture: {
+			display: "block",
+			width: "100%"
+		},
+		presetName: {
+			display: "block",
+			padding: `${scaleFactor * 3}px`,
+			fontSize: `${scaleFactor * 12}px`
+		},
+		presetAdd: {
+			position: "absolute",
+			top: `${scaleFactor * 3}px`,
+			right: `${scaleFactor * 3}px`,
+			width: `${scaleFactor * 22}px`,
+			height: `${scaleFactor * 22}px`,
+			padding: 0,
+			border: "none",
+			borderRadius: `${scaleFactor * 3}px`,
+			backgroundColor: currentTheme.buttonBg,
+			color: currentTheme.buttonText,
+			cursor: "pointer",
+			fontSize: `${scaleFactor * 16}px`,
+			lineHeight: 1
+		},
+		presetActions: {
+			display: "flex",
+			justifyContent: "space-between",
+			marginTop: `${scaleFactor * 3}px`
+		},
+		canvasBar: {
+			position: "absolute",
+			bottom: `${scaleFactor * 12}px`,
+			left: `${scaleFactor * 12}px`,
+			right: `${scaleFactor * 12}px`,
+			zIndex: 3,
+			display: "flex",
+			flexDirection: "column",
+			gap: `${scaleFactor * 6}px`
+		},
+		canvasRow: {
+			display: "flex",
+			flexWrap: "wrap",
+			alignItems: "center",
+			gap: `${scaleFactor * 8}px`
+		},
+		canvasButton: (active) => ({
+			padding: `${scaleFactor * 6}px ${scaleFactor * 10}px`,
+			border: "none",
+			borderRadius: `${scaleFactor * 4}px`,
+			backgroundColor: active ? "#6699FF" : "rgba(0,0,0,0.5)",
+			color: "#ffffff",
+			cursor: "pointer",
+			fontSize: `${scaleFactor * 13}px`
+		}),
 		layerItem: {
 			display: "flex",
 			alignItems: "center",
@@ -599,6 +673,14 @@ export const getStyles = (theme, uiScale = 1) => {
 			border: `1px solid ${currentTheme.inputBorder}`,
 			borderRadius: `${scaleFactor * 3}px`,
 			background: "#444444",
+			cursor: "pointer"
+		},
+		palette: {
+			width: `${scaleFactor * 34}px`,
+			height: `${scaleFactor * 16}px`,
+			padding: 0,
+			border: `1px solid ${currentTheme.inputBorder}`,
+			borderRadius: `${scaleFactor * 3}px`,
 			cursor: "pointer"
 		},
 		fieldInput: {

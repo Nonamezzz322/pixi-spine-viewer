@@ -8,8 +8,10 @@ const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"];
 const STORES = ["handles", "sources", "zip"];
 // stores of the paytable constructor, which moved to its own project
 const OLD_STORES = ["images", "folders"];
-// keys of the "zip" store
+// keys of the "zip" store: the project of the particle editor, then the saved effects as "particles:<name>"
 const PARTICLES_KEY = "particles";
+const EFFECT_KEY = `${PARTICLES_KEY}:`;
+const LAST_EFFECT_KEY = `${EFFECT_KEY}\uffff`;
 const FILE_KEY = "file:";
 const sources = new WeakMap();
 let database = null;
@@ -72,14 +74,26 @@ export const saveParticleZip = (zip) => useStore("zip", "readwrite", (store) => 
 
 export const getParticleZip = () => useStore("zip", "readonly", (store) => store.get(PARTICLES_KEY));
 
-// forgets the files of the scene; the project of the particle editor stays
+export const saveEffect = (name, zip) => useStore("zip", "readwrite", (store) => store.put(zip, EFFECT_KEY + name));
+
+export const deleteEffect = (name) => useStore("zip", "readwrite", (store) => store.delete(EFFECT_KEY + name));
+
+// [{ name, zip }] of the saved effects
+export const getEffects = async () => {
+	const range = IDBKeyRange.bound(EFFECT_KEY, LAST_EFFECT_KEY);
+	const keys = await useStore("zip", "readonly", (store) => store.getAllKeys(range));
+	const zips = await useStore("zip", "readonly", (store) => store.getAll(range));
+	return keys.map((key, i) => ({ name: key.slice(EFFECT_KEY.length), zip: zips[i] }));
+};
+
+// forgets the files of the scene; the project and the effects of the particle editor stay
 export const clearSavedFiles = () => Promise.all(STORES.map((name) => useStore(name, "readwrite", (store) => {
 	if (name !== "zip") {
 		store.clear();
 		return;
 	}
 	store.delete(IDBKeyRange.upperBound(PARTICLES_KEY, true));
-	store.delete(IDBKeyRange.lowerBound(PARTICLES_KEY, true));
+	store.delete(IDBKeyRange.lowerBound(LAST_EFFECT_KEY, true));
 })));
 
 const toPickerTypes = (accept) => {

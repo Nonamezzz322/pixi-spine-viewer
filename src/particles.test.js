@@ -9,8 +9,9 @@ import { GAME_GROUP } from "./gamePresets.js";
 import { PRESET_GROUPS } from "./particlePresets.js";
 import { getEmitterConfig } from "./gameConfig.js";
 import {
-	addTextures, createEmitterConfig, createList, findBehavior, fixLists, getDirection, getEmissionProblem, getEmitMode, getHandles, getListValue, getRate, getShape, getShapeData,
-	getTextureNames, getTurn, moveHandle, multiplySize, parseConfig, setConfigTextures, setCurveUse, setDirection, setEmitMode, setFixedValue, setMove, setRate, setShape, setTextures, setTurn, toGameConfig
+	addTextures, createEmitterConfig, createList, deleteLinePoint, findBehavior, fixLists, getDirection, getEmissionProblem, getEmitMode, getFly, getHandles, getLine, getListValue, getRate, getShape, getShapeData,
+	getTextureNames, getTurn, isLineClosed, keepFly, moveHandle, multiplySize, parseConfig, setConfigTextures, setCurveUse, setDirection, setEmitMode, setFixedValue, setFly, setLineClosed, setMove, setRate,
+	setShape, setTextures, setTurn, takePart, toGameConfig
 } from "./particles.js";
 
 const clean = (value) => JSON.parse(JSON.stringify(value));
@@ -72,6 +73,9 @@ test("what the form can set survives the way to the games' format and back", () 
 		rectangle: (c) => setShape(c, "rect"),
 		circle: (c) => setShape(c, "torus"),
 		"even circle": (c) => setShape(c, "burst"),
+		"closed line": (c) => setShape(c, "polygonalChain"),
+		"flight to a point": (c) => setMove(c, "fly"),
+		"flight with an even speed": (c) => { setMove(c, "fly"); setFly(c, { x: -300, y: 40, bend: 0, speedUp: 0 }); setTurn(c, "upright"); },
 		"one size": (c) => { setCurveUse(c, "scale", false); setFixedValue(c, "scale", { min: 0.5, max: 2 }); },
 		"one color": (c) => setCurveUse(c, "color", false),
 		"one alpha": (c) => { setCurveUse(c, "alpha", false); setFixedValue(c, "alpha", 0.5); },
@@ -220,4 +224,58 @@ test("configs of the old editor are read, other JSON is not", () => {
 	assert.equal("autoUpdate" in config, false);
 	assert.throws(() => parseConfig("{\"frames\":{}}", ["particle"]), /not an emitter config/);
 	assert.equal(upgradeConfig(config, []), config);
+});
+
+test("a flight ends in its point, through the bend, whatever the speed", () => {
+	for (const speedUp of [-0.8, 0, 1]) {
+		const config = createEmitterConfig();
+		setMove(config, "fly");
+		setFly(config, { x: -800, y: 600, bend: 200, speedUp });
+		assert.deepEqual(getFly(config), { x: -800, y: 600, bend: 200, speedUp });
+		keepFly(config, (c) => { c.lifetime = { min: 1, max: 2 }; });
+		assert.deepEqual(config.lifetime, { min: 2, max: 2 });
+		// the first particle comes out at 0.02 s
+		const [x, y] = getParticles(play(config, 2.019)).at(0);
+		assert.ok(Math.hypot(x + 800, y - 600) < 30, `${speedUp}: ${x}, ${y}`);
+		moveHandle(config, "target", { x: 500, y: 0 });
+		moveHandle(config, "bend", { x: 250, y: -90 });
+		assert.deepEqual(getFly(config), { x: 500, y: 0, bend: -90, speedUp });
+		const find = (name) => getHandles(config, 1).find((handle) => handle.name === name);
+		assert.deepEqual([find("bend"), find("target")].map((handle) => [Math.round(handle.x), Math.round(handle.y)]), [[250, -90], [500, 0]]);
+	}
+});
+
+test("a closed line stays closed when its points are moved, deleted or it is opened", () => {
+	const config = createEmitterConfig();
+	setShape(config, "polygonalChain");
+	assert.equal(getHandles(config, 1).filter(({ name }) => name === "point").length, 4);
+	moveHandle(config, "point", { x: -50, y: -60 }, 0);
+	const line = getLine(config);
+	assert.deepEqual([line[0], line.at(-1)], [{ x: -50, y: -60 }, { x: -50, y: -60 }]);
+	deleteLinePoint(line, 0);
+	assert.ok(isLineClosed(line));
+	assert.equal(line.length, 4);
+	deleteLinePoint(line, 0);
+	assert.equal(line.length, 4, "a closed line keeps three points");
+	setLineClosed(line, false);
+	assert.equal(line.length, 3);
+	assert.ok(!isLineClosed(line));
+});
+
+test("a part taken from another emitter leaves the other parts as they are", () => {
+	const from = createEmitterConfig();
+	setMove(from, "fly");
+	setTurn(from, "spin");
+	setShape(from, "rect");
+	const config = createEmitterConfig();
+	config.lifetime = { min: 3, max: 4 };
+	takePart(config, from, "movement");
+	assert.deepEqual(getFly(config), getFly(from));
+	assert.equal(getTurn(config), "spin");
+	assert.equal(getShape(config), "point");
+	takePart(config, from, "area");
+	takePart(config, { ...from, frequency: 0.5 }, "emission");
+	assert.equal(getShape(config), "rect");
+	assert.equal(config.frequency, 0.5);
+	assert.deepEqual(getFly(config), getFly(from));
 });
